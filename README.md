@@ -406,7 +406,7 @@ a Mac only up to its main menu (11 December 2026), so read this as "may work, ex
   (WSL 2), played all sixteen test replays, games with our own AI and with M28, on one thread and on
   sixteen, and the parallel order, each beat for beat as on Windows. On 11 December 2026 the macOS
   build, made and run on a Mac on Apple Silicon, read the game's files and compiled every script of
-  them (`--check-lua`: 13,245 of FAF's game data, none failed); it has not played a replay there, and
+  them (`--check-lua`: 8,002 of FAF's game data, none failed); it has not played a replay there, and
   whether it is the Windows build's beat for beat is not known.
 - The renderer's Vulkan backend has code for Linux (X11 and Wayland) and macOS (through MoltenVK).
   It compiles for both. Its first run off Windows was on 14 November, in the game's window on Linux under
