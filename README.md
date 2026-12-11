@@ -397,26 +397,41 @@ It has only ever been played on one PC (a 16-core processor and a high-end graph
 How it runs on an ordinary machine is not known yet; a test on a mid-range PC is planned before anything
 is called ready for others.
 
-**Linux and macOS: support exists in parts, untested on real hardware.** Nobody working on the project has
-a Linux machine or a Mac, so read this as "may work, expect problems":
+**Linux and macOS: support exists in parts.** Linux has run only under WSL 2, on a software driver, and
+a Mac only up to its main menu (11 December 2026), so read this as "may work, expect problems":
 
 - The headless simulation (`moho64`) builds for Linux (x86-64) and for macOS on Apple Silicon
   (`py tools/build_zig.py --target x86_64-linux-gnu` or `--target aarch64-macos`; CMake or
   `./build.sh` on Linux itself). On 14 November 2026 the Linux build, run in Ubuntu 24.04 under Windows
   (WSL 2), played all sixteen test replays, games with our own AI and with M28, on one thread and on
-  sixteen, and the parallel order, each beat for beat as on Windows. It has never run on macOS.
+  sixteen, and the parallel order, each beat for beat as on Windows. On 11 December 2026 the macOS
+  build, made and run on a Mac on Apple Silicon, read the game's files and compiled every script of
+  them (`--check-lua`: 13,245 of FAF's game data, none failed); it has not played a replay there, and
+  whether it is the Windows build's beat for beat is not known.
 - The renderer's Vulkan backend has code for Linux (X11 and Wayland) and macOS (through MoltenVK).
   It compiles for both. Its first run off Windows was on 14 November, in the game's window on Linux under
-  WSL 2 with a software driver; it has never run on a real Linux graphics driver or on a Mac.
+  WSL 2 with a software driver; its first run on a Mac was on 11 December 2026, in the game's window
+  through MoltenVK. It has never run on a real Linux graphics driver.
 - The game itself (`moho64ui`) has its Linux and macOS parts written: the window, keys, mouse, sound
   and clipboard through SDL 3, the game's fonts through stb_truetype, and the world drawn by the
   renderer's Vulkan backend on the window. Cross-built from Windows it compiles for both; built on
   Linux or a Mac it links to the system's SDL 3 (`py ui/build_ui.py`). On 14 November it ran in the same
   Ubuntu under WSL 2: its front-end and game tests with the results it has on Windows (46 of 47), and a
-  window with the main menu over the map, drawn by the Vulkan backend on a software driver (slowly). It
-  has never run on real Linux hardware or on a Mac.
-  Some of these parts were tried on Windows through the same code (the SDL input, the stb fonts),
-  but a first run on each system is still to come. Details: [docs/ui-platforms.md](docs/ui-platforms.md).
+  window with the main menu over the map, drawn by the Vulkan backend on a software driver (slowly). On
+  11 December 2026 it ran on a Mac on Apple Silicon (macOS 27.0.1): its window opened and drew the
+  main menu, and its font test (`ui/tests/font_fallback.lua`) passed; the map behind the menu was
+  loaded (the log counts its 5,182 objects). No game was played in that run and the sound was not
+  heard. It has never run on real Linux hardware.
+- What a Mac needed on 11 December 2026: Homebrew's `sdl3`, `vulkan-loader` and `molten-vk`, and SDL 3
+  linked by hand, there being no pkg-config on that Mac (`py ui/build_ui.py --sdl-lib
+  /opt/homebrew/opt/sdl3/lib`). The program opens the Vulkan loader and the shader compiler by their
+  bare names (`libvulkan.1.dylib`, `libdxcompiler.dylib`) and does not start without the compiler, and
+  a Mac does not look in Homebrew's folders by default: so
+  `DYLD_LIBRARY_PATH=/opt/homebrew/lib:<the folder of moho64ui>` went before it. Microsoft's releases
+  of the DirectX Shader Compiler have no macOS library; LunarG's Vulkan SDK for macOS has one
+  (`libdxcompiler.dylib`), which was put beside the program.
+- Some of these parts were tried on Windows through the same code (the SDL input, the stb fonts). A
+  first run on real Linux hardware is still to come. Details: [docs/ui-platforms.md](docs/ui-platforms.md).
 
 ## Multiplayer
 
@@ -513,7 +528,7 @@ Third-party code in this repository, each with its licence beside it:
 - `ui/third_party/pl_mpeg/`: pl_mpeg by Dominic Szablewski (MIT), which decodes the game's movies.
 - `ui/third_party/SDL3/`: SDL 3's public headers (zlib licence), for the Linux and Mac builds.
 - `ui/third_party/stb/`: stb_truetype by Sean Barrett (public domain or MIT), which draws the game's
-  fonts on Linux and Mac.
+  fonts on Linux and Mac (a character a face has not is taken there from the game's Arial).
 
 Not in the repository: `dxcompiler.dll`, Microsoft's DirectX Shader Compiler, used by the Vulkan
 backend and to compile Direct3D 12 shaders faster at first start (University of Illinois/NCSA, the
