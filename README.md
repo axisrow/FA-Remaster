@@ -430,6 +430,9 @@ a Mac only up to its main menu (11 December 2026), so read this as "may work, ex
   `DYLD_LIBRARY_PATH=/opt/homebrew/lib:<the folder of moho64ui>` went before it. Microsoft's releases
   of the DirectX Shader Compiler have no macOS library; LunarG's Vulkan SDK for macOS has one
   (`libdxcompiler.dylib`), which was put beside the program.
+- To start it as a program, from Spotlight or from Steam's list of outside games: `python3 tools/macos_launcher.py
+  "<the game's folder>"` writes a launcher into that folder and a shortcut into `~/Applications`, which Spotlight
+  finds by "FA Remastered" and by "Supreme Commander" alike (`tools/macos_launcher_test.py` checks what it writes).
 - Some of these parts were tried on Windows through the same code (the SDL input, the stb fonts). A
   first run on real Linux hardware is still to come. Details: [docs/ui-platforms.md](docs/ui-platforms.md).
 
