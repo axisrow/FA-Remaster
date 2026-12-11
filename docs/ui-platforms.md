@@ -2,7 +2,9 @@
 
 From the interface chat, 2026-10-16. Chris approved Vulkan for Linux and Mac (Mac = M1); there is no
 Linux or Mac machine here, so on those systems nothing below has run: it is built, and tried on
-Windows through the same code where that is possible.
+Windows through the same code where that is possible. A first run on a Mac came on 11 December 2026;
+what ran there and what a Mac needed is in the README's "Linux and macOS". The text below is that of
+October.
 
 ## Where it stands
 
@@ -184,7 +186,8 @@ the Ubuntu's build packages himself (cmake, ninja, pkg-config and the X11, Wayla
    the world's picture (the renderer's Vulkan on the SDL window's surface: `SDL_WINDOW_VULKAN`,
    `SDL_Vulkan_GetInstanceExtensions` / `SDL_Vulkan_CreateSurface` handed to
    `WorldPicture::UseHostSurface`, the renderer's answer to ui request 29). Written to the
-   specifications, untried.
+   specifications, untried on Linux hardware; on a Mac it ran on 11 December 2026 as far as the window,
+   the text and the main menu.
 2. Retina screens: the window is in points now; the interface could draw in pixels and keep its
    pixel-for-pixel layout at a scale.
 3. Packaging: a release folder needs SDL3 (Linux and Mac: the system's), the Vulkan loader and DXC's
