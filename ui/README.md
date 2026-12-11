@@ -248,7 +248,9 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
 - Linux and Mac (2026-10-16, Chris: "download what you need"): the same program, its window,
   keys, mouse, pointer, sound and clipboard through the system's SDL3 (`apt install libsdl3-dev`,
   `brew install sdl3`; `app/window_sdl.cpp`, `sound/device_sdl.cpp`), its text from the game's own
-  .ttf files with stb_truetype by GDI's measuring rules (`maui/font.cpp`). Built and linked there by
+  .ttf files with stb_truetype by GDI's measuring rules (`maui/font.cpp`; a character a face has not, a
+  Cyrillic letter in one of the game's decorative faces, comes from the game's Arial on that face's baseline,
+  `tests/font_fallback.lua`). Built and linked there by
   `py ui/build_ui.py`; from Windows only compiled (`--target x86_64-linux-gnu`, `aarch64-macos`).
   The world's picture there: the renderer's Vulkan on the SDL window's surface (UseHostSurface).
   Tried on Windows through test builds
