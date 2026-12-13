@@ -90,7 +90,7 @@ struct PaintLayer {
 
 // [generate] (line_maker.h) How lines are made on a plate; world units.
 struct LineRule {
-  // faction: cybran or uef. pattern: full, border; cybran's traces, cuts, web; uef's panels, ribs. open: how often a border is left out, open on a side or has corners uncut, 0 never. slots, grilles: on a plate, at most. inset 0: by the plate. angle: how a trace steps aside, cut: how cuts stand, degrees to the plate's long way.
+  // faction: cybran, uef, aeon or seraphim. pattern: full, border; cybran's traces, cuts, web; uef's panels, ribs; aeon's flow, brackets, sweeps, circuit; seraphim's rings, ovals, veins. open: how often a border is left out, open on a side or has corners uncut, 0 never. slots, grilles: on a plate, at most. inset 0: by the plate. angle: how a trace steps aside, cut: how cuts stand, degrees to the plate's long way.
   std::string faction = "cybran", pattern = "full";
   float density = 0.5f, inset = 0, angle = 30, cut = 60, corners = 1, open = 0.5f;
   float gap = 0.01f, raise = 0.005f;
@@ -142,6 +142,14 @@ bool NearestOn(const render::UnitSurface& surface, render::Vec3 place, int bone,
 // The same, `from` nearest, outside (nearest of what no plate covers), or a side the unit is looked at from: front, back, left, right,
 // above, below (the first of it through that place). False: nothing there.
 bool PlaceOn(const render::UnitSurface& surface, render::Vec3 place, const std::string& from, PaintPoint* point);
+// [lines] Where a path, its points close together, leaves the part its longest run lies on: onto one more than `least` above it (over > 0) or
+// under it, or where it breaks off, nothing being near in between (over 0). Edges and bends it goes round are no such place. Model units.
+struct PaintStray {
+  render::Vec3 from, to;
+  float over = 0;
+  int bone = 0;
+};
+std::vector<PaintStray> StraysOf(const render::UnitSurface& surface, const std::vector<PaintPoint>& path, float least);
 // Points a straight line or a flat plate does not need left out (`least`: how far off, model units).
 std::vector<PaintPoint> Simpler(const std::vector<PaintPoint>& points, float least);
 // The newest stroke shown at a point of the surface (`more`: model units round it that count too); 0: none.
@@ -204,6 +212,7 @@ class PaintSheet {
   struct Made {
     UnitStroke of;            // its sizes in model units
     UnitStroke from;          // as it is in the paint
+    uint64_t number = 0;      // [kept] this making's own
     float scale = 1;          // the model's then
     std::vector<Side> sides;
     std::vector<Entry> entries;  // by tile
@@ -223,6 +232,17 @@ class PaintSheet {
   };
   struct Drop;
   struct Pixel;
+  struct Laid {  // what a stroke leaves at one pixel of a tile
+    uint32_t at;
+    float cover, color[3], leanU, leanV, height, flat, material, army;
+  };
+  struct Kept {  // [kept] of a tile: each stroke's part, by its number
+    std::map<uint64_t, std::vector<Laid>> strokes;
+    size_t bytes = 0;
+    uint32_t painted = 0, when = 0;
+  };
+  void Work(const Made& made, uint32_t tile, std::vector<Drop>* scratch, std::vector<Laid>* laid) const;
+  void LetKeptGo();
   template <class F>
   void Each(const Entry& entry, F&& pixel) const;
   void LayFinish(const Made& made, uint32_t tile, float strength, const std::vector<float>& worn, std::vector<Pixel>* pixels) const;
@@ -246,6 +266,9 @@ class PaintSheet {
   std::vector<uint8_t> pictures_[Inks];
   std::map<uint32_t, std::shared_ptr<const Made>> made_;
   std::vector<std::pair<std::shared_ptr<const Made>, float>> now_;  // what the pictures show
+  std::vector<Kept> kept_;                                          // [kept] by tile
+  mutable uint64_t numbers_ = 0;
+  uint32_t round_ = 0;
 };
 
 // A painted unit's textures on the card. Draw within a frame, before its passes.
@@ -255,6 +278,7 @@ class UnitSkin {
   void Draw(render::gfx::Device& device, render::ModelCache& models, render::TextureCache& textures, const UnitPaint& paint);
   void LetGo(render::gfx::Device& device, render::ModelCache& models);  // the model in its own textures again
   const PaintSheet* Sheet(PaintSheet::Ink ink) const { return sheets_.empty() || at_[ink] < 0 ? nullptr : sheets_[static_cast<size_t>(at_[ink])].get(); }
+  int Finer(PaintSheet::Ink ink) const { return finer_[ink]; }  // [finer] how many times finer than its own texture its sheet is
   bool Shows(const UnitPaint& paint) const { return !sheets_.empty() && drawn_ == paint; }
   render::gfx::Texture Worn(PaintSheet::Ink ink) const { return worn_[ink]; }
   // [lines] Where the old painted lines are (a byte a pixel of the unit's own colour texture, 0 none, 255 all; empty: none) and how far round
@@ -272,8 +296,9 @@ class UnitSkin {
   std::vector<std::unique_ptr<PaintSheet>> sheets_;
   int at_[PaintSheet::Inks] = {-1, -1, -1, -1};  // each picture's sheet
   render::gfx::Texture own_[PaintSheet::Worn], worn_[PaintSheet::Worn], ink_[PaintSheet::Inks], above_[PaintSheet::Worn];
-  int levels_[PaintSheet::Worn] = {};
-  render::gfx::Pipeline lay_, smaller_;
+  render::gfx::Texture base_[PaintSheet::Worn];  // [finer] its own in the sheet's size, the old lines wiped (none where it is painted as it is)
+  int levels_[PaintSheet::Worn] = {}, finer_[PaintSheet::Worn] = {1, 1, 1};
+  render::gfx::Pipeline lay_, smaller_, fine_;
   UnitPaint drawn_;
 };
 

@@ -36,10 +36,19 @@ mainly for me, shared in case it's useful or fun for someone else.
 3. **The same game, sharper, and your choice.** The original's artwork, icons, interface and sounds.
    Every new look is an option: you can switch between old and new, and pick and choose what you want.
 
-FA Remastered is for solo play: skirmishes against AI, replays, mods and, later, the campaign. For online
+FA Remastered is for solo play: skirmishes against AI, the campaign, replays and mods. For online
 games, use FAF (see Multiplayer below).
 
-## Where it stands (November 2026)
+## Where it stands (December 2026)
+
+**There is no ready-made download yet.** A Windows installer is planned for the first release; until then
+the programs are built from source, see [Build](#build).
+
+**New in December:** games can be **saved and loaded** (the game's own Save and Load windows and quick save;
+a save works only with the build that made it), and the **campaign** of Forged Alliance runs: each of its six
+operations has been run to its end by test scripts on every difficulty and with every faction. Nobody has
+played it through by hand yet, so expect rough edges. There is also a first version of a map and unit texture
+tool, Takumi ([render/maptool/README.md](render/maptool/README.md)).
 
 All sixteen test replays play out **identically to the original, to their last beat**: every unit
 on every beat, every army's economy, and every random draw in the same order. Thirteen of them are
@@ -62,9 +71,7 @@ A skirmish can be started from the game's own main menu and lobby. It runs in th
 drawn by the new renderer inside the game's own interface, and can be played: select, order, build,
 with the game's sounds, and every game is recorded as a replay that plays back. The simulation uses
 several processor cores in big battles, and the lobby offers our own AI (Remastered AI) beside the
-game's AIs and mod AIs such as M28. It is not a finished game yet: there is no saving, and the
-campaign does not play yet (early groundwork only, from before much of today's engine; an operation
-can hang on its loading screen). It comes after the skirmish work. The game's own stock
+game's AIs and mod AIs such as M28. It is not a finished game yet. The game's own stock
 AI opponents build and fight in a first version that is not yet checked against the original.
 
 Late November brought two things a player does not see but benefits from. **Speed:** the simulation's
@@ -384,7 +391,8 @@ unchanged. Details: [ui/README.md](ui/README.md); what is left and in which orde
   world (the original's split screen) and a follow camera, a window that keeps its place and size, and
   the remaster's options in a tab of their own.
 
-Not yet: the campaign (it does not play today; it comes after the skirmish work) and saved games.
+- **Since December:** saving and loading a game, and the campaign's screens (operation select, briefing,
+  objectives). Design of the saves: [docs/save-load.md](docs/save-load.md).
 
 ## Platforms
 
@@ -393,48 +401,36 @@ Not yet: the campaign (it does not play today; it comes after the skirmish work)
 **Processor:** any 64-bit processor from about 2009 on (Intel Nehalem, AMD Bulldozer or newer). The
 program is built for the `x86-64-v2` level (SSE4.2, POPCNT) and will not start on older ones.
 
-It has only ever been played on one PC (a 16-core processor and a high-end graphics card at 3840 x 2160).
+We have only ever played it on one PC (a 16-core processor and a high-end graphics card at 3840 x 2160).
 How it runs on an ordinary machine is not known yet; a test on a mid-range PC is planned before anything
 is called ready for others.
 
-**Linux and macOS: support exists in parts.** Linux has run only under WSL 2, on a software driver, and
-a Mac only up to its main menu (11 December 2026), so read this as "may work, expect problems":
+**Linux and macOS: support exists in parts.** Nobody working on the project has a Linux machine or a Mac, so
+we have tested neither on real hardware. Read this as "may work, expect problems". A proper Mac version is
+planned after the first Windows release.
 
+- **A Mac player's report** (December 2026, [pull request #17](https://github.com/invictus-1/FA-Remaster/pull/17),
+  by axisrow, who also found and fixed what kept the game from building there): on an M5 Pro with 24 GB the game
+  builds, opens its window and plays, with sound. That was a session of less than a minute; a longer game has not
+  been reported. Saving a game does not work on a Mac yet.
+- In this fork, how a Mac builds and runs it, and its launcher, is written in [docs/macos-fork.md](docs/macos-fork.md).
 - The headless simulation (`moho64`) builds for Linux (x86-64) and for macOS on Apple Silicon
-  (`py tools/build_zig.py --target x86_64-linux-gnu` or `--target aarch64-macos`; CMake or
-  `./build.sh` on Linux itself). On 14 November 2026 the Linux build, run in Ubuntu 24.04 under Windows
+  (`py tools/build_zig.py --target x86_64-linux-gnu` or `--target aarch64-macos`; on Linux
+  itself see [Build](#linux-and-macos)). On 14 November 2026 the Linux build, run in Ubuntu 24.04 under Windows
   (WSL 2), played all sixteen test replays, games with our own AI and with M28, on one thread and on
-  sixteen, and the parallel order, each beat for beat as on Windows. On 11 December 2026 the macOS
-  build, made and run on a Mac on Apple Silicon, read the game's files and compiled every script of
-  them (`--check-lua`: 8,002 of FAF's game data, none failed); it has not played a replay there, and
-  whether it is the Windows build's beat for beat is not known.
+  sixteen, and the parallel order, each beat for beat as on Windows. Whether a Mac plays a replay
+  beat for beat as Windows does is not known.
 - The renderer's Vulkan backend has code for Linux (X11 and Wayland) and macOS (through MoltenVK).
   It compiles for both. Its first run off Windows was on 14 November, in the game's window on Linux under
-  WSL 2 with a software driver; its first run on a Mac was on 11 December 2026, in the game's window
-  through MoltenVK. It has never run on a real Linux graphics driver.
+  WSL 2 with a software driver. We have never run it on a real Linux graphics driver or on a Mac.
 - The game itself (`moho64ui`) has its Linux and macOS parts written: the window, keys, mouse, sound
   and clipboard through SDL 3, the game's fonts through stb_truetype, and the world drawn by the
   renderer's Vulkan backend on the window. Cross-built from Windows it compiles for both; built on
   Linux or a Mac it links to the system's SDL 3 (`py ui/build_ui.py`). On 14 November it ran in the same
   Ubuntu under WSL 2: its front-end and game tests with the results it has on Windows (46 of 47), and a
-  window with the main menu over the map, drawn by the Vulkan backend on a software driver (slowly). On
-  11 December 2026 it ran on a Mac on Apple Silicon (macOS 27.0.1): its window opened and drew the
-  main menu, and its font test (`ui/tests/font_fallback.lua`) passed; the map behind the menu was
-  loaded (the log counts its 5,182 objects). No game was played in that run and the sound was not
-  heard. It has never run on real Linux hardware.
-- What a Mac needed on 11 December 2026: Homebrew's `sdl3`, `vulkan-loader` and `molten-vk`, and SDL 3
-  linked by hand, there being no pkg-config on that Mac (`py ui/build_ui.py --sdl-lib
-  /opt/homebrew/opt/sdl3/lib`). The program opens the Vulkan loader and the shader compiler by their
-  bare names (`libvulkan.1.dylib`, `libdxcompiler.dylib`) and does not start without the compiler, and
-  a Mac does not look in Homebrew's folders by default: so
-  `DYLD_LIBRARY_PATH=/opt/homebrew/lib:<the folder of moho64ui>` went before it. Microsoft's releases
-  of the DirectX Shader Compiler have no macOS library; LunarG's Vulkan SDK for macOS has one
-  (`libdxcompiler.dylib`), which was put beside the program.
-- To start it as a program, from Spotlight or from Steam's list of outside games: `python3 tools/macos_launcher.py
-  "<the game's folder>"` writes a launcher into that folder and a shortcut into `~/Applications`, which Spotlight
-  finds by "FA Remastered" and by "Supreme Commander" alike (`tools/macos_launcher_test.py` checks what it writes).
-- Some of these parts were tried on Windows through the same code (the SDL input, the stb fonts). A
-  first run on real Linux hardware is still to come. Details: [docs/ui-platforms.md](docs/ui-platforms.md).
+  window with the main menu over the map, drawn by the Vulkan backend on a software driver (slowly).
+  Some of these parts were tried on Windows through the same code (the SDL input, the stb fonts).
+  Details: [docs/ui-platforms.md](docs/ui-platforms.md).
 
 ## Multiplayer
 
@@ -448,17 +444,57 @@ simulation stays exactly repeatable all the same, because replays, the tests and
 
 The engine is MIT licensed, and anyone who wants to build on it is welcome to.
 
-## Build (Windows)
+## Build
 
-    py -m pip install ziglang        (once: the compiler, no Visual Studio or SDK needed)
-    py tools/build_zig.py            -> build-zig/moho64.exe          the simulation, headless
-    py render/build.py               -> build-render/moho64view.exe   viewer: replays, recordings, new games
-    py ui/build_ui.py                -> build-ui/moho64ui.exe         the game with its interface
+### Windows
 
-The simulation alone also builds with CMake (`cmake -B build -G Ninja && cmake --build build`) or
-`./build.sh`. `py tools/build_zig.py --tracy` (CMake `-DMOHO64_TRACY=ON`) is the profiler build, which
-times every part of a beat in the Tracy viewer: [docs/profiling.md](docs/profiling.md). For the Vulkan backend, put `dxcompiler.dll` beside the program; see
-[docs/render-vulkan.md](docs/render-vulkan.md).
+You need [Python 3](https://www.python.org/downloads/) and [Git](https://git-scm.com/downloads). The compiler
+is Zig 0.16.0, which comes as a Python package; no Visual Studio and no Windows SDK. In a terminal:
+
+    git clone https://github.com/invictus-1/FA-Remaster.git
+    cd FA-Remaster
+    py -m pip install ziglang==0.16.0
+    py tools/build_zig.py
+    py render/build.py
+    py ui/build_ui.py
+
+| Command | Makes | What it is |
+|---|---|---|
+| `py tools/build_zig.py` | `build-zig/moho64.exe` | the simulation, without a picture |
+| `py render/build.py` | `build-render/moho64view.exe` | the viewer: replays, recordings, new games |
+| `py ui/build_ui.py` | `build-ui/moho64ui.exe` | **the game with its interface** |
+
+Each command stands on its own: to play, the last one is enough. Checked on 11 December 2026 from a fresh copy
+of the repository: all three together took about three minutes on a 16-core processor.
+
+**If it does not build:**
+
+- **Many errors such as `C3861: '__builtin_ctzll': identifier not found`:** that is Visual Studio's compiler,
+  which cannot build this code. CMake on Windows may pick it by itself. Use the commands above instead.
+- **Another version of Zig:** `py -m ziglang version` must say `0.16.0`; newer ones are not tested.
+  `py -m pip install ziglang==0.16.0` puts the right one in place.
+- **Warnings are normal.** Only a line that says `failed` or `error` matters.
+- **Still stuck?** Open an issue with the command you typed and the first error it printed.
+
+For the Vulkan backend, put `dxcompiler.dll` beside the program; see [docs/render-vulkan.md](docs/render-vulkan.md).
+`py tools/build_zig.py --tracy` is the profiler build ([docs/profiling.md](docs/profiling.md)).
+
+### Linux and macOS
+
+Nobody on the project has a Linux machine or a Mac, so expect problems (see [Platforms](#platforms)). The
+simulation without a picture is built with one of these:
+
+    python3 -m pip install ziglang==0.16.0 && python3 tools/build_zig.py     makes build-zig/moho64
+    cmake -B build -G Ninja && cmake --build build                           makes build/moho64 (GCC or Clang)
+    ./build.sh                                                               makes build-sh/moho64, without CMake
+
+`build.sh` was rewritten on 11 December 2026. So far it has only been checked from Windows, where it makes the
+Linux program with Zig; it has not been tried with GCC or Clang on Linux itself.
+
+The game with its interface needs SDL 3 and is built with `python3 ui/build_ui.py`; details are in
+[docs/ui-platforms.md](docs/ui-platforms.md). What the Mac player installed for it (SDL 3, the Vulkan loader, MoltenVK and
+a shader compiler) is listed in [pull request #17](https://github.com/invictus-1/FA-Remaster/pull/17); we have
+not tried those steps ourselves.
 
 ## Run
 
@@ -531,7 +567,7 @@ Third-party code in this repository, each with its licence beside it:
 - `ui/third_party/pl_mpeg/`: pl_mpeg by Dominic Szablewski (MIT), which decodes the game's movies.
 - `ui/third_party/SDL3/`: SDL 3's public headers (zlib licence), for the Linux and Mac builds.
 - `ui/third_party/stb/`: stb_truetype by Sean Barrett (public domain or MIT), which draws the game's
-  fonts on Linux and Mac (a character a face has not is taken there from the game's Arial).
+  fonts on Linux and Mac.
 
 Not in the repository: `dxcompiler.dll`, Microsoft's DirectX Shader Compiler, used by the Vulkan
 backend and to compile Direct3D 12 shaders faster at first start (University of Illinois/NCSA, the

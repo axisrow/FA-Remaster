@@ -884,6 +884,9 @@ PhotoModeSettings& PhotoSettings() {
 
 class WorldView;
 WorldView* MainView(Control* c);  // further down: the first world view that is not a minimap
+// Every world view made and not yet deleted (its constructor and destructor), so that the searches of the controls' tree
+// for one (MainView, MouseInView, GatherViews' others) can skip the walk when the answer is certain (OneViewUnder).
+std::vector<WorldView*> g_worldViews;
 // [views] Each gathering of the picture's views (WorldView::GatherViews) counts one; a view's own count says whether
 // it was among the last ones gathered.
 uint32_t g_viewsGathered = 0;
@@ -893,6 +896,8 @@ size_t g_viewsToSource = 0;               // ([head2] how many of them, from the
 
 class WorldView : public Control {
  public:
+  WorldView() { g_worldViews.push_back(this); }
+  ~WorldView() override { g_worldViews.erase(std::remove(g_worldViews.begin(), g_worldViews.end(), this), g_worldViews.end()); }
   const char* ClassName() const override { return "worldview"; }
   bool DrawsBeneathAll() const override { return !miniMap; }
   bool IsWorldView() const override { return true; }
@@ -993,9 +998,18 @@ class WorldView : public Control {
   std::vector<WorldViewSpec> GatherViews(lua_State* L, std::vector<WorldView*>* views) {
     UserState* user = UserState::From(L);
     views->assign(1, this);
-    CollectOthers(user->ui().GetFrame(0), views);
+    // (the walks only when another living world view that is no minimap exists: else they find none)
+    const bool others = std::any_of(g_worldViews.begin(), g_worldViews.end(), [this](const WorldView* v) { return v != this && !v->dead() && !v->miniMap; });
+    if (others) CollectOthers(user->ui().GetFrame(0), views);
     std::vector<WorldView*> otherHeads;
-    for (int head = 1; head < user->ui().NumFrames(); ++head) CollectOthers(user->ui().GetFrame(head), &otherHeads);
+    for (int head = 1; others && head < user->ui().NumFrames(); ++head) CollectOthers(user->ui().GetFrame(head), &otherHeads);
+#if defined(MOHO64UI_VIEWS_CHECK)
+    if (!others) {
+      std::vector<WorldView*> all(1, this);
+      for (int head = 0; head < user->ui().NumFrames(); ++head) CollectOthers(user->ui().GetFrame(head), &all);
+      if (all.size() != 1) Logf(LogLevel::Error, "VIEWS CHECK: GatherViews differs");
+    }
+#endif
     WorldSource* source = user->config().world;
     if (source && source->SecondWindowOn()) views->insert(views->end(), otherHeads.begin(), otherHeads.end()), otherHeads.clear();
     ++g_viewsGathered;
@@ -1270,7 +1284,8 @@ class WorldView : public Control {
     // StandingSitesForWorld). Each in d800d800 (DrawUnitSkirt 0x85abd0); in ff00ff00 where its skirt touches that of a
     // ghost that can stand and is not lit yet (the ghost's colour still d800d800, 0x854da0; SkirtsTouch) and gamemain's
     // OnDetectAdjacencyBonus(the unit, the ghost's blueprint) says yes (0x83eec0): that ghost is then drawn ff00ff00
-    // too (0x854e5b, 0x854ee0). Left out: a cut by a camera plane at 0x854d7c ([view+0xfc]+0x70; INFERRED a distance).
+    // too (0x854e5b, 0x854ee0). Not round a building the view shows as its icon (0x854d7c: LodAt against the mesh's
+    // IconFadeInZoom, as the economy overlay).
     // Chris, 2026-11-04: "No green building outline for existing buildings like og game".
     std::vector<char> adjacent(scene.ghosts.size(), 0);
     if (building) {
@@ -1284,6 +1299,7 @@ class WorldView : public Control {
       std::vector<StandingSite> standing;
       StandingSitesForWorld(L, inView, &standing);
       for (const StandingSite& s : standing) {
+        if (!(LodIn(cam, w, h, s.site.position) < s.iconFrom)) continue;
         uint32_t color = 0xd800d800u;
         for (size_t i = 0; i < scene.ghosts.size(); ++i) {
           if (!scene.ghosts[i].free || adjacent[i] || !SkirtsTouch(L, s.site, scene.ghosts[i])) continue;
@@ -1432,15 +1448,15 @@ class WorldView : public Control {
   // gives the width of the world the view spans across at a place's depth, in world units; +0x294 is
   // it times the camera's LOD scale (+0x280: cam_DefaultLOD, 1, when the camera is made, 0x46ff46; cam_SetLOD
   // sets it: Camera::lodScale), +0x2a4 it over the view's width in pixels (+0x2bc; so the world units a pixel spans,
-  // which the order lines' widths go by). INFERRED: the steps from those widths to the plane are not
-  // read one by one; for the picture's perspective camera the width at a depth is depth x 2 tan(fovY / 2)
-  // x the view's aspect.
-  float LodAt(const float p[3]) const {
-    const WorldCamera& c = pictureCamera_;
+  // which the order lines' widths go by). (READ 2026-12-11, 0x47066e..0x470b47: the left and right middle points of the
+  // view unprojected on the near and the far plane, their two distances interpolated along the depth.) For the
+  // picture's perspective camera that width is depth x 2 tan(fovY / 2) x the view's aspect.
+  float LodAt(const float p[3]) const { return LodIn(pictureCamera_, pictureW_, pictureH_, p); }
+  float LodIn(const WorldCamera& c, int w, int h, const float p[3]) const {
     const float sh = std::sin(c.heading), ch = std::cos(c.heading), sp = std::sin(c.pitch), cp = std::cos(c.pitch);
     const float back[3] = {sh * cp, sp, ch * cp};  // (from the focus to the eye, as render::Camera::Axes)
     const float depth = c.distance + (c.target[0] - p[0]) * back[0] + (c.target[1] - p[1]) * back[1] + (c.target[2] - p[2]) * back[2];
-    const float aspect = pictureH_ > 0 ? static_cast<float>(pictureW_) / static_cast<float>(pictureH_) : 1.0f;
+    const float aspect = h > 0 ? static_cast<float>(w) / static_cast<float>(h) : 1.0f;
     return depth * 2.0f * std::tan(c.fovY * 0.5f) * aspect * pictureLodScale_;
   }
   // The player's option "Show Waypoint ETAs" (display_eta; /lua/options/options.lua's default is on) as
@@ -1464,12 +1480,13 @@ class WorldView : public Control {
 
   // The names players give their units, under their life bars as the original draws them (FA exe
   // sub_85E0A0, only for units in the life bars' list, never in the minimap; read by a helper,
-  // REQUESTS 23): centred, floor(x - width / 2), a line's height below the bars' lower edge
-  // (INFERRED: that this y is the text's top; the exe's font routine 0x426470 is not read), a black
+  // REQUESTS 23): centred, floor(x - width / 2), its BASELINE a line's height (the font's +0x10, GDI's
+  // tmHeight: 0x42559e) below the bars' lower edge (READ 2026-12-11: CD3DFont::Render2D 0x426580 draws from the
+  // baseline, 0x85e251 adds the height alone; ours put the text's top there, an ascent too low), a black
   // shadow one pixel right and down, then the text in its colour. The picture gives the bars of
   // the frame about to be shown (WorldPicture::LifeBarAnchors), so the names are of that moment.
   // Then a unit's selection sets ("1 3 ", sub_85E3A0, read by a helper): centred a line below the
-  // point the custom name's routine gives back, which is the name's LEFT edge and top (so with a
+  // point the custom name's routine gives back, which is the name's LEFT edge and baseline (so with a
   // name the sets are centred on its left edge: the original's own way), or below the bars' anchor
   // when the unit has no name; the same font, shadow and rule of the life bars' list.
   void DrawCustomNames(lua_State* L, DrawTarget& target, const Rect& r) {
@@ -1480,24 +1497,24 @@ class WorldView : public Control {
     std::vector<WorldSource::BarAnchor> anchors;
     UserState::From(L)->config().world->ViewLifeBarAnchors(ViewNumber(), &anchors);  // ([views] this view's own)
     const FontMetrics m = GetFontMetrics(style.font, style.size);
-    auto line = [&](const std::string& text, float px, float py, uint32_t color, float* left, float* top) {
+    auto line = [&](const std::string& text, float px, float py, uint32_t color, float* left, float* baseline) {
       const float w = StringAdvance(style.font, style.size, text);
-      *left = std::floor(px - w * 0.5f), *top = std::floor(py + m.height);
-      DrawString(target, style.font, style.size, text, r.x0 + *left + 1, r.y0 + *top + 1 + m.ascent, 0xff000000u);
-      DrawString(target, style.font, style.size, text, r.x0 + *left, r.y0 + *top + m.ascent, color);
+      *left = std::floor(px - w * 0.5f), *baseline = std::floor(py + m.height);
+      DrawString(target, style.font, style.size, text, r.x0 + *left + 1, r.y0 + *baseline + 1, 0xff000000u);
+      DrawString(target, style.font, style.size, text, r.x0 + *left, r.y0 + *baseline, color);
     };
     for (const WorldSource::BarAnchor& a : anchors) {
       float px = a.x, py = a.y;
       if (const std::string* name = names ? CustomNameOf(L, a.unit) : nullptr) {
-        float left = 0, top = 0;
-        line(*name, a.x, a.y, style.color, &left, &top);
-        px = left, py = top;  // (what the name's routine returns: the sets go under it)
+        float left = 0, baseline = 0;
+        line(*name, a.x, a.y, style.color, &left, &baseline);
+        px = left, py = baseline;  // (what the name's routine returns: the sets go under it)
       }
       if (!sets) continue;
       const std::string text = SelectionSetsText(L, a.unit);
       if (text.empty()) continue;
-      float left = 0, top = 0;
-      line(text, px, py, style.setsColor, &left, &top);
+      float left = 0, baseline = 0;
+      line(text, px, py, style.setsColor, &left, &baseline);
     }
   }
 
@@ -1507,9 +1524,12 @@ class WorldView : public Control {
   // red what it uses, each line with a black shadow a pixel down and right. The look is the game's
   // /lua/ui/game/econoverlayparams.lua (read once, as the original's 0x858850): the colours, the
   // plate's three textures, the font and the lines' offsets (mass above energy). Text as the
-  // original's: "%+4.1f" between -10 and 10, else "%+4i". INFERRED: the plate's layout round the
-  // text, its place against the unit (centred over it), and the unit's place: the last beat's, not
-  // the frame's (the original's is interpolated).
+  // original's: "%+4.1f" between -10 and 10, else "%+4i". The layout READ 2026-12-11 (0x8592f4..0x859961): the plate's
+  // middle piece is as wide as the wider text and as high as its picture, centred on the unit's place, its corner on a
+  // whole pixel; the two ends stand outside it; each line's baseline is its offset and the font's height (+0x10) below
+  // the corner. Only over a unit the view shows as a model: the width the view spans at it (+0x294, LodAt) is under its
+  // mesh's IconFadeInZoom (0x8590be), where its strategic icon takes over. (The unit's place is the last beat's, not the
+  // frame's: the original's is interpolated.)
   struct EconParams {
     bool read = false;
     uint32_t positive = 0xff00d000u, negative = 0xffff0000u;
@@ -1578,11 +1598,12 @@ class WorldView : public Control {
       if (!SrcProject(source, mark.position, &x, &y)) continue;
       x += r.x0, y += r.y0;
       if (x < r.x0 - 64 || x > r.x1 + 64 || y < r.y0 - 64 || y > r.y1 + 64) continue;  // (in the camera's view only)
+      if (!(LodAt(mark.position) < mark.iconFrom)) continue;                           // (an icon by now)
       const std::string energy = format(mark.energy, true), mass = format(mark.mass, false);
       const float textW = std::max(StringAdvance(econ_.font, econ_.size, energy), StringAdvance(econ_.font, econ_.size, mass));
       const float lw = left.valid() ? static_cast<float>(left.width) : 0, rw = right.valid() ? static_cast<float>(right.width) : 0;
       const float plateH = mid.valid() ? static_cast<float>(mid.height) : econ_.energyTop + m.height + 2;
-      const float x0 = std::floor(x - (lw + textW + rw) * 0.5f), y0 = std::floor(y - plateH * 0.5f);
+      const float x0 = std::floor(x - textW * 0.5f) - lw, y0 = std::floor(y - plateH * 0.5f);
       if (left.valid()) target.DrawImage(left, {0, 0, lw, static_cast<float>(left.height)}, {x0, y0, x0 + lw, y0 + plateH}, 0xffffffffu);
       if (mid.valid())
         target.DrawImage(mid, {0, 0, static_cast<float>(mid.width), static_cast<float>(mid.height)}, {x0 + lw, y0, x0 + lw + textW, y0 + plateH},
@@ -1591,7 +1612,7 @@ class WorldView : public Control {
         target.DrawImage(right, {0, 0, rw, static_cast<float>(right.height)}, {x0 + lw + textW, y0, x0 + lw + textW + rw, y0 + plateH},
                          0xffffffffu);
       auto line = [&](const std::string& text, float v, float offset) {
-        const float baseline = y0 + offset + m.ascent;
+        const float baseline = y0 + std::floor(offset) + m.height;
         DrawString(target, econ_.font, econ_.size, text, x0 + lw + 1, baseline + 1, 0xff000000u);
         DrawString(target, econ_.font, econ_.size, text, x0 + lw, baseline, v >= 0 ? econ_.positive : econ_.negative);
       };
@@ -1890,23 +1911,29 @@ class WorldView : public Control {
   bool IssueLeftOrder(lua_State* L, bool dbl) {
     const std::string& order = leftOrder_;
     const bool clear = !leftShift_;
-    if (order == "Script") return IssueScriptAt(L, leftAt_[0], leftAt_[1], leftAt_[2], clear);
+    if (order == "Script") return IssueScriptAt(L, leftAt_[0], leftAt_[1], leftAt_[2], leftUnder_, clear);
     // A Move on a waypoint of the selection's moves: they become a patrol instead (0x8207c2).
     if (order == "Move" && ConvertMovesToPatrol(L, leftHovered_, leftX_, leftY_)) return true;
     // An Attack: on a double click the first click's goes, and one on a unit may join the hovered attack (0x81fdad).
     if (order == "Attack" && AttackClick(L, leftUnder_, leftAt_, leftHovered_, dbl, clear, leftCtrl_, false, NAN, leftX_, leftY_)) return true;
-    // An order chosen by its button or key: for the unit under the cursor when there is one
-    // (attack it, guard it, repair, reclaim, capture it), else for the place. (INFERRED: the
-    // original's rule for which of the two an order mode takes is not read.)
-    // (a transport's Unload and Ferry are orders for a place: a unit under the cursor there is not their target.
-    // INFERRED with the rule above.)
-    if (leftUnder_ != 0xffffffffu && order != "Move" && order != "Patrol" && order != "Transport" && order != "Ferry" &&
-        IssueToSelectionAt(L, order, leftUnder_, clear, leftCtrl_))
+    // An order chosen by its button or key, READ 2026-12-11 (the cases of SCommandModeData::HandleEvent 0x81fcd0, by
+    // the order's command cap; checked against the orders of 280 real replays):
+    // - Repair, Capture, Overcharge (0x821842), Sacrifice (0x8217cf), Call Transport (0x820e01): the unit under the
+    //   mouse; over empty ground nothing is ordered;
+    // - Reclaim (0x8218a9): what is reclaimable under the mouse; else nothing;
+    // - Attack, Guard (0x82012f), Nuke, Tactical and the special action (0x821cff): the unit, else the place;
+    // - Transport, the unload (0x821014): a teleport beacon or a transport under the mouse (IssueTransportOrderAt),
+    //   else the place;
+    // - Move, Patrol, Ferry, Teleport and the rest (0x821a30): the place, whatever is under the mouse.
+    const bool placeOnly = order == "Move" || order == "Patrol" || order == "Ferry" || order == "Teleport";
+    if (order == "CallTransport" || order == "Transport") {
+      if (leftUnder_ != 0xffffffffu && IssueTransportOrderAt(L, order, leftUnder_, clear)) return true;
+      if (order == "CallTransport") return true;
+    } else if (leftUnder_ != 0xffffffffu && !placeOnly && IssueToSelectionAt(L, order, leftUnder_, clear, leftCtrl_)) {
       return true;
+    }
     // Reclaim by its button on what is not a unit: the tree, rock or wreck nearest the click,
-    // with more room than a right click gets (the player has said what is meant). With nothing
-    // there the order still goes out with the place, as the original sends it; the simulation
-    // makes no task of it (IssueReclaimTask 0x61ef60 needs a live entity: engine main 1dded52).
+    // with more room than a right click gets (the player has said what is meant).
     if (order == "Reclaim" && !miniMap && IssueReclaimAtPlace(L, leftAt_, std::max(1.0f, MapUnitsOf(L, 14)), clear)) return true;
     return IssueToSelection(L, order, leftAt_[0], leftAt_[1], leftAt_[2], clear);
   }
@@ -2245,10 +2272,7 @@ class WorldView : public Control {
   }
   // Building in a row: a left press in a build mode marks the first site; let go on the spot, the
   // building is ordered there; let go elsewhere, one is ordered on every free site of the row
-  // from the first site to the pointer. The sites follow the line between the two, one building's
-  // room apart along the direction the line mostly runs (BuildSpacingOf), each snapped as the
-  // simulation snaps a site. As players know it from the original; how the original spaces the
-  // row is not read: INFERRED.
+  // from the first site to the pointer (BuildRow).
   bool buildDrag_ = false, buildShift_ = false;
   // The right button's order is given when it is let go, as the original's (CUIWorldView::HandleEvent: the press
   // stores the action 0x870f1b, the release issues it 0x870ff7). Held half a second (the interface clock), the group's
@@ -2305,60 +2329,62 @@ class WorldView : public Control {
   }
   std::string buildName_;
   float buildFrom_[3] = {0, 0, 0};
-  // The sites of a build template put at a place. As the original draws them (FA exe 0x852eee
-  // .. 0x853024): the place is the map cell under the mouse, and each building stands at that
-  // cell plus its own place in the template; nothing is snapped per building (the template's
-  // places are already on the grid: the game's script shifts them by half a cell where the
-  // first building's footprint is even). INFERRED: that the cell's point is its middle (the
-  // routine at 0x50b0f0 that makes the point is not read; with the middle, a template made
-  // from buildings that stand comes back on their own grid). Each site is still put through
-  // the simulation's test, which says whether the building can stand there.
-  void TemplateSites(lua_State* L, const BuildTemplate& t, const float at[3], std::vector<WorldGhost>* out, bool adding) {
-    const float baseX = std::floor(at[0]) + 0.5f, baseZ = std::floor(at[2]) + 0.5f;
+  // The cell of a place for something `size` cells wide, as the original's (0x579300): its near side's cell, the
+  // nearest one, so that the thing stands round the mouse.
+  static float CellOf(float place, float size) { return std::nearbyint(place - size * 0.5f); }
+  // The sites of a build template put at a cell, as the original's (FA exe 0x852eee .. 0x853024 drawn, 0x823460 ..
+  // 0x82376c ordered): each building at the cell's middle (0x50b0f0 with a size of 1 x 1) plus its own place in the
+  // template; nothing is snapped per building (the template's places are already on the grid: the game's script shifts
+  // them by half a cell where the first building's footprint is even). Each site is put through the simulation's test,
+  // which says whether the building can stand there.
+  void TemplateSites(lua_State* L, const BuildTemplate& t, float cellX, float y, float cellZ, std::vector<WorldGhost>* out, bool adding) {
     for (const BuildTemplate::Building& b : t.buildings) {
-      const float want[3] = {baseX + b.x, at[1], baseZ + b.z};
+      const float want[3] = {cellX + 0.5f + b.x, y, cellZ + 0.5f + b.z};
       WorldGhost ghost;
       if (!UserState::From(L)->BuildSite(b.blueprint, want, ghost.position, &ghost.free)) continue;
-      bool twice = false;  // (two wholes of a row may meet: the later building gives way)
-      for (const WorldGhost& g : *out) {
-        float w = 1, h = 1, gw = 1, gh = 1;
-        BuildSpacingOf(L, b.blueprint, &w, &h);
-        BuildSpacingOf(L, g.blueprint, &gw, &gh);
-        twice = twice || (std::fabs(g.position[0] - ghost.position[0]) < (w + gw) * 0.5f - 0.01f &&
-                          std::fabs(g.position[2] - ghost.position[2]) < (h + gh) * 0.5f - 0.01f);
-      }
-      if (twice) continue;
       if (ghost.free && SiteMeetsOrdered(L, b.blueprint, ghost.position, adding)) ghost.free = false;
       ghost.blueprint = b.blueprint;
       out->push_back(ghost);
     }
   }
+  // The sites of a row (the original's, READ 2026-12-11: ordered 0x823220, drawn 0x852c10, the steps 0x40dad0). The
+  // row runs from the cell of the press to the mouse's cell, both by the footprint of the building the mode is for (a
+  // template's first, so a template hangs at the mouse by that building's near corner). It goes in steps of one
+  // length, the larger of the building's two skirt sides, measured along the side the row mostly runs along, so a row
+  // at an angle is as close as a straight one that way; a template's step is its width when the row runs more along x,
+  // else its depth. As many as whole steps fit, and the first; each at the nearest cell. The drawn row ends at the
+  // edge of the map; there is no other limit (kMostInRow is ours, a map's length of walls).
+  static constexpr int kMostInRow = 1024;
   void BuildRow(lua_State* L, const std::string& name, const float from[3], const float to[3], std::vector<WorldGhost>* row,
                 bool adding) {
-    const float dx = to[0] - from[0], dz = to[2] - from[2];
-    if (const BuildTemplate* t = ActiveBuildTemplate(L)) {
-      // A template: the whole of it at the place, and in a row one whole beside the next, as
-      // far apart as the template is wide (a row that mostly runs along x) or deep (FA exe
-      // 0x852e63: the larger of the two distances picks the template's width or height).
-      const float steps = std::fabs(dx) > std::fabs(dz) ? std::fabs(dx) / std::max(1.0f, t->width) : std::fabs(dz) / std::max(1.0f, t->height);
-      const int count = std::min(static_cast<int>(steps + 0.5f), 30);
-      for (int k = 0; k <= count; ++k) {
-        const float s = steps > 0 ? static_cast<float>(k) / steps : 0.0f;
-        const float at[3] = {from[0] + dx * s, from[1], from[2] + dz * s};
-        TemplateSites(L, *t, at, row, adding);
-      }
-      return;
+    float sizeX = 1, sizeZ = 1;
+    FootprintOf(L, name, &sizeX, &sizeZ);
+    float x = CellOf(from[0], sizeX), z = CellOf(from[2], sizeZ);
+    const float dx = CellOf(to[0], sizeX) - x, dz = CellOf(to[2], sizeZ) - z;
+    const BuildTemplate* t = ActiveBuildTemplate(L);
+    float step = 1;
+    if (t) {
+      step = std::max(1.0f, std::fabs(dx) > std::fabs(dz) ? t->width : t->height);
+    } else {
+      float alongX = 1, alongZ = 1;
+      BuildSpacingOf(L, name, &alongX, &alongZ);
+      step = std::max(alongX, alongZ);
     }
-    float alongX = 1, alongZ = 1;
-    BuildSpacingOf(L, name, &alongX, &alongZ);
-    const float steps = std::max(std::fabs(dx) / alongX, std::fabs(dz) / alongZ);
-    const int count = std::min(static_cast<int>(steps + 0.5f), 99);
-    for (int k = 0; k <= count; ++k) {
-      const float t = steps > 0 ? static_cast<float>(k) / steps : 0.0f;
-      const float at[3] = {from[0] + dx * t, from[1], from[2] + dz * t};
+    const float length = std::max(std::fabs(dx), std::fabs(dz));
+    const int count = std::min(static_cast<int>(std::floor(length / step)) + 1, kMostInRow);
+    const float stepX = length > 0 ? dx / length * step : 0.0f, stepZ = length > 0 ? dz / length * step : 0.0f;
+    float play[4];
+    PlayRect(GetCameraObject(L, cameraName), &play[0], &play[1], &play[2], &play[3]);
+    for (int k = 0; k < count; ++k, x += stepX, z += stepZ) {
+      const float cellX = std::nearbyint(x), cellZ = std::nearbyint(z);
+      if (t) {
+        TemplateSites(L, *t, cellX, from[1], cellZ, row, adding);
+        continue;
+      }
+      const float at[3] = {cellX + sizeX * 0.5f, from[1], cellZ + sizeZ * 0.5f};
+      if (k && play[2] > play[0] && (at[0] < play[0] || at[0] >= play[2] || at[2] < play[1] || at[2] >= play[3])) return;
       WorldGhost ghost;
       if (!UserState::From(L)->BuildSite(name, at, ghost.position, &ghost.free)) return;
-      if (!row->empty() && row->back().position[0] == ghost.position[0] && row->back().position[2] == ghost.position[2]) continue;
       // (not over a building that is ordered and not begun either: see SiteMeetsOrdered)
       if (ghost.free && SiteMeetsOrdered(L, name, ghost.position, adding)) ghost.free = false;
       ghost.blueprint = name;
@@ -2663,7 +2689,7 @@ class WorldView : public Control {
       // An order chosen by its button or key (the original's action kind 1, 0x81f91c), given at the press
       // (IssueLeftOrder) and kept for a double click after it.
       leftOrder_ = name.substr(8);
-      leftUnder_ = miniMap || leftOrder_ == "Script" ? 0xffffffffu : UnitUnder(L, e.x, e.y);
+      leftUnder_ = miniMap ? 0xffffffffu : UnitUnder(L, e.x, e.y);
       for (int i = 0; i < 3; ++i) leftAt_[i] = world[i];
       leftShift_ = e.shift, leftCtrl_ = e.ctrl;
       leftHovered_ = miniMap ? 0xffffffffu : HoveredWaypoint(L);  // (0x81fbeb: the action's +0x58)
@@ -2879,13 +2905,63 @@ int l_ViewCameraReset(lua_State* L) {
 }
 
 // The first world view that is not a minimap: the one the mouse's place in the world is asked of.
-WorldView* MainView(Control* c) {
+namespace {
+// The first world view `wanted` takes in the walk of `root`'s tree (depth first, the parent before its children, the
+// children oldest first; a dead control ends its branch), found without the walk when at most one living view is
+// wanted: none, or that one when it hangs under `root` by living controls, each among its parent's children (the walk's
+// way down: a root frame moved under another by a script keeps that parent after ClearChildren took it out of the list,
+// as Frame::Destroy does nothing). `found` false: two or more, the walk must decide. Measured 2026-12-11 (binding
+// profile, 1080p, Chris's mods): the walks were ~25 us a call of EnsurePicture, twice or more a frame (GetMouseWorldPos,
+// GetRolloverInfo, GetRightMouseButtonOrder). The list is the main thread's: world views are made by scripts there.
+template <typename Wanted>
+WorldView* OneViewUnder(Control* root, Wanted wanted, bool* found) {
+  WorldView* one = nullptr;
+  for (WorldView* v : g_worldViews) {
+    if (v->dead() || !wanted(v)) continue;
+    if (one) {
+      *found = false;
+      return nullptr;
+    }
+    one = v;
+  }
+  *found = true;
+  for (Control* c = one; c; c = c->parent()) {
+    if (c->dead()) return nullptr;
+    if (c == root) return one;
+    if (Control* up = c->parent()) {
+      const auto& kids = up->children();
+      if (std::find(kids.begin(), kids.end(), c) == kids.end()) return nullptr;
+    }
+  }
+  return nullptr;
+}
+WorldView* MainViewWalk(Control* c) {
   if (!c || c->dead()) return nullptr;
   if (WorldView* v = dynamic_cast<WorldView*>(c))
     if (!v->miniMap) return v;
   for (Control* k : c->children())
-    if (WorldView* v = MainView(k)) return v;
+    if (WorldView* v = MainViewWalk(k)) return v;
   return nullptr;
+}
+WorldView* MouseInViewWalk(Control* c) {
+  if (!c || c->dead()) return nullptr;
+  if (WorldView* v = dynamic_cast<WorldView*>(c))
+    if (v->mouseIn) return v;
+  for (Control* k : c->children())
+    if (WorldView* v = MouseInViewWalk(k)) return v;
+  return nullptr;
+}
+}  // namespace
+
+WorldView* MainView(Control* c) {
+  if (!c || c->dead()) return nullptr;
+  bool found = false;
+  WorldView* v = OneViewUnder(c, [](const WorldView* w) { return !w->miniMap; }, &found);
+  WorldView* answer = found ? v : MainViewWalk(c);
+#if defined(MOHO64UI_VIEWS_CHECK)  // (the check build: both ways, every call)
+  if (answer != MainViewWalk(c)) Logf(LogLevel::Error, "VIEWS CHECK: MainView differs");
+#endif
+  return answer;
 }
 
 // The world view the mouse is over as the last mouse event's hit test left it (its mouseIn, the original's +0x275):
@@ -2894,11 +2970,13 @@ WorldView* MainView(Control* c) {
 // what that frame update found, 0x842972). No other control is tested here, so no layout is read.
 WorldView* MouseInView(Control* c) {
   if (!c || c->dead()) return nullptr;
-  if (WorldView* v = dynamic_cast<WorldView*>(c))
-    if (v->mouseIn) return v;
-  for (Control* k : c->children())
-    if (WorldView* v = MouseInView(k)) return v;
-  return nullptr;
+  bool found = false;
+  WorldView* v = OneViewUnder(c, [](const WorldView* w) { return w->mouseIn; }, &found);
+  WorldView* answer = found ? v : MouseInViewWalk(c);
+#if defined(MOHO64UI_VIEWS_CHECK)
+  if (answer != MouseInViewWalk(c)) Logf(LogLevel::Error, "VIEWS CHECK: MouseInView differs");
+#endif
+  return answer;
 }
 // [head2] The same on the head the mouse is on (each head's views hear their own MouseEnter / MouseExit: the hover
 // moves across heads, input.cpp UpdateHover).
@@ -3359,6 +3437,12 @@ void WorldCameraShowBox(lua_State* L, const float lo[3], const float hi[3], floa
   TargetBox(c, lo, hi, seconds);
 }
 
+void WorldCameraGoTo(lua_State* L, const std::vector<uint32_t>& ids) {
+  Camera* c = GetCameraObject(L, "WorldCamera");
+  TakeCameraBack(L, c);
+  TargetEntities(L, c, ids, false, c->targetZoom, 0);
+}
+
 namespace {
 // SessionIsReplay(), as the scripts have it.
 bool SessionReplay(lua_State* L) {
@@ -3369,9 +3453,10 @@ bool SessionReplay(lua_State* L) {
   return replay;
 }
 std::string g_lastPhoto;  // (the last photo's file: moho64ui_CineCamera, moho64ui_PhotoMode)
-// The next photo's file: <the preferences' folder>/screenshots/photo_<date>_<time>.png by the PC clock (a second one in
+// The next photo's file: <the preferences' folder>/screenshots/photo_<date>_<time>.png by the PC clock (`kind` "photo";
+// "screen" for a screenshot of the whole window; a second one in
 // the same second gets _2, _3, ...); the folder is made.
-std::string NextPhotoPath(lua_State* L) {
+std::string NextPhotoPath(lua_State* L, const char* kind) {
   UserState* user = UserState::From(L);
   namespace fs = std::filesystem;
   const std::string folder = (user->config().userDir.empty() ? std::string(".") : user->config().userDir) + "/screenshots";
@@ -3385,12 +3470,12 @@ std::string NextPhotoPath(lua_State* L) {
   localtime_r(&now, &local);
 #endif
   char stamp[64];
-  std::strftime(stamp, sizeof stamp, "photo_%Y-%m-%d_%H-%M-%S", &local);
+  std::strftime(stamp, sizeof stamp, (std::string(kind) + "_%Y-%m-%d_%H-%M-%S").c_str(), &local);
   std::string path = folder + "/" + stamp + ".png";
   for (int n = 2; hostfs::IsFile(path) && n < 1000; ++n) path = folder + "/" + stamp + "_" + std::to_string(n) + ".png";
   return path;
 }
-// The photo being saved (one at a time): on a thread of its own, as a large one takes a while (a stored PNG of 4 times
+// The photo being saved (one at a time): on a thread of its own, as a large one takes a while (its pixels of 4 times
 // a 4K screen is some 400 MB; remaster_photo's, twice a 4K view, held its frame for about a second: the review of
 // 2026-11-09, Chris 2026-11-13); the frame tells of it once it is written (PhotoModeFrame). Joined at the program's end.
 // `command`: whose photo it is, for the console's lines.
@@ -3410,10 +3495,10 @@ PhotoSaver& Saver() {
   return saver;
 }
 // The pixels handed to the saver's thread (not while it is busy: ask Saver().busy first).
-void SavePhotoOnThread(lua_State* L, std::vector<uint32_t> pixels, int width, int height, const char* command) {
+void SavePhotoOnThread(std::string path, std::vector<uint32_t> pixels, int width, int height, const char* command) {
   PhotoSaver& saver = Saver();
   saver.busy = true, saver.ok = false, saver.written = false;
-  saver.path = NextPhotoPath(L), saver.width = width, saver.height = height, saver.command = command;
+  saver.path = std::move(path), saver.width = width, saver.height = height, saver.command = command;
   saver.worker = std::thread([&saver, pixels = std::move(pixels)] {
     saver.ok = SavePngPixels(saver.path, pixels.data(), saver.width, saver.height);
     saver.written = true;
@@ -3424,6 +3509,24 @@ std::string FileNameOf(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 }  // namespace
+
+// Dump_Frame (the game's "Take a screen shot", Ctrl-F). READ 0x7f5840: the original writes the frames shown next as
+// <its screenshots folder>\SCFrame_<time>_<number>.bmp and says nothing. Ours: the window's next shown frame, with the
+// interface, as <the preferences' folder>/screenshots/screen_<date>_<time>.png, beside the photos; the console says
+// where once the file is written. The words after the name (a folder, or 1 and a folder) are not taken.
+void ScreenshotCommand(lua_State* L) {
+  if (Saver().busy) return ConsolePrint(L, "The last picture is still being saved");
+  const UserState::Config& cfg = UserState::From(L)->config();
+  const bool coming = cfg.captureWindow && cfg.captureWindow([path = NextPhotoPath(L, "screen")](const std::vector<uint8_t>& rgba, int w, int h) {
+    const size_t n = static_cast<size_t>(std::max(w, 0)) * static_cast<size_t>(std::max(h, 0));
+    if (n == 0 || rgba.size() != n * 4 || Saver().busy) return ConsolePost("The screenshot could not be taken");
+    std::vector<uint32_t> pixels(n);
+    for (size_t i = 0; i < n; ++i)
+      pixels[i] = 0xff000000u | static_cast<uint32_t>(rgba[i * 4]) << 16 | static_cast<uint32_t>(rgba[i * 4 + 1]) << 8 | rgba[i * 4 + 2];
+    SavePhotoOnThread(path, std::move(pixels), w, h, "Dump_Frame");
+  });
+  if (!coming) ConsolePrint(L, "The screenshot could not be taken");
+}
 
 // cam_SetLOD <camera> <scale> (user_state.h; FA exe 0x7adfc0, READ): with fewer than two words after its name nothing
 // happens (0x7adfe5: three tokens wanted); else the camera of the first word's name (RCamManager::GetCamera 0x7aaaf0:
@@ -3697,7 +3800,9 @@ void PhotoModeFrame(lua_State* L, float seconds) {
       g_lastPhoto = saver.path;
       settings.note = "Saved " + FileNameOf(saver.path);
       Logf(LogLevel::Info, "moho64ui: a photo of %dx%d: %s", saver.width, saver.height, saver.path.c_str());
-      ConsolePrintf(L, "Photo saved: %s (%dx%d)", saver.path.c_str(), saver.width, saver.height);
+      // (the file's name only: the whole path would stand, with the player's user name in it, in the next screenshot)
+      ConsolePrintf(L, "%s saved: screenshots/%s (%dx%d)", std::strcmp(saver.command, "Dump_Frame") == 0 ? "Screenshot" : "Photo",
+                    FileNameOf(saver.path).c_str(), saver.width, saver.height);
     } else {
       settings.note = "The photo could not be saved";
       ConsolePrintf(L, "%s: cannot write %s", saver.command, saver.path.c_str());
@@ -3722,7 +3827,7 @@ void PhotoModeFrame(lua_State* L, float seconds) {
            "moho64ui: the photo's frames: %d in %.2f s (%.0f ms a frame; %dx%d drawn %d time(s) as large, %d x %d tile(s)), put together in %.2f s",
            cost.frames, cost.drawSeconds, cost.frames > 0 ? cost.drawSeconds * 1000.0 / cost.frames : 0.0, w, h, cost.by, cost.columns, cost.rows,
            cost.assembleSeconds);
-      SavePhotoOnThread(L, std::move(pixels), w, h, p.takingFor);
+      SavePhotoOnThread(NextPhotoPath(L, "photo"), std::move(pixels), w, h, p.takingFor);
     } else if (progress >= 1) {  // (done, and nothing handed over: the card had no room for it)
       p.taking = false;
       settings.progress = 0;
@@ -3959,11 +4064,11 @@ uint32_t UnitUnderMouse(lua_State* L) {
 //   s * d + q * (d.z, 0, -d.x): back and forth toward the blast, a little sideways;
 // - the shift is added to the camera's position before its view is made (UpdateCoords 0x7aa828),
 //   so the whole view moves by it.
-// INFERRED: which point "where the camera is" is (the exe's camera +0x360; here the place it looks
-// at); that every army's blasts shake it (the simulation lists them all); and where the player's
-// "Shake intensity" (the game's option, the console's cam_ShakeMult, "How much camera shake to
-// allow.") goes in: here it scales the whole shift, so 0 is no shake. Which cameras: the world's
-// own ("WorldCamera..."), not the minimap's (the original asks the world view, CanShake).
+// "Where the camera is" is the place it looks at (+0x360: TargetLocation 0x7a8393 sets it, ClampFocusPos keeps it on the
+// ground), and the player's "Shake intensity" (the game's option, the console's cam_ShakeMult, [0xf57ff0]) scales the
+// whole shift at the end (0x7a6957), so 0 is no shake (both READ 2026-12-11). INFERRED: that every army's blasts shake
+// it (the simulation lists them all). Which cameras: the world's own ("WorldCamera..."), not the minimap's (the
+// original asks the world view, CanShake).
 namespace {
 struct PendingShake {
   float at[3], radius, max, min, seconds;

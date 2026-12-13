@@ -65,6 +65,9 @@ class MapCommands {
 
   // The list as JSON (each command's name, what it does, its values): what `help` answers, and --commands prints.
   std::string List() const;
+  // [viewer] Only looking (--viewer): every other command is not there, neither in the list nor when it is called. Set before the first command.
+  bool viewer = false;
+  std::vector<std::string> trial;  // [viewer] the units whose model on trial is shown (status)
   // [outside] Adds commands; one whose name is taken is left out. --commands adds them too, with no game files and no work folder:
   // adding must open and read nothing.
   void Add(std::vector<OutsideCommand> commands);
@@ -436,7 +439,9 @@ class MapCommands {
   struct OldLines {
     float contrast = 0;
     int width = -1, w = 0, h = 0, reach = 2;
-    std::vector<uint8_t> mask, side;  // (128: in a vent or a tread, or a speck: wiped only under what is drawn); 255 where the army's colour lies
+    std::vector<uint8_t> marks;             // [generate] 1: a painted mark, a vent or a lamp: a made line stops there
+    std::vector<uint8_t> field;            // [generate] an Aeon unit's painted colour fields: 2 the army's colour, 1 light plates, 0 dark works
+    std::vector<uint8_t> mask, side;       // (128: in a vent or a tread, or a speck: wiped only under what is drawn); 255 where the army's colour lies
     std::string why;
   };
   std::map<std::string, std::shared_ptr<const OldLines>> oldLines_;

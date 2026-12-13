@@ -10,7 +10,10 @@
 -- whose ascent is smaller: there the stand-in's picture is moved from where Arial's rules put it to the face's
 -- baseline.
 --   moho64ui --init <init.lua> --stage setup --size 1920x1080 --lua ui/tests/font_fallback.lua --frames 8
---            --log out.log
+--            --log out.log [-- /fontfiles]
+-- /fontfiles: the program draws the font files itself (a Mac, Linux, or Windows built with MOHO64UI_STB_FONTS). Only
+-- then are the pixels compared: Windows takes its stand-in from another face of the system's and sets it a little
+-- differently (2026-12-11: one pixel lower in Zeroes Three, a smaller letter in Wintermute).
 -- Every check logs "TEST ok ..." or "TEST FAIL ..."; the last line is "TEST done: <n> failed".
 local Text = import("/lua/maui/text.lua").Text
 
@@ -25,6 +28,7 @@ local function check(what, got, want)
 end
 
 local root = GetFrame(0)
+local fontFiles = HasCommandLineArg("/fontfiles")
 local size = 22
 local function text(str, face, left, top)
     local t = Text(root, "testtext")
@@ -88,12 +92,12 @@ for i, face in { "Zeroes Three", "Wintermute" } do
     local facePic, fx0, fy0, fx1, fy1 = picture(96, top - 2, w, h)
     local arialPic, ax0, ay0, ax1, ay1 = picture(496, top - 2, w, h)
     check("a Cyrillic letter in " .. face .. ", a face without it, is drawn", fy1 >= fy0, true)
-    check("and it is Arial's own letter on the face's baseline: the same pixels", facePic == arialPic, true)
+    if fontFiles then check("and it is Arial's own letter on the face's baseline: the same pixels", facePic == arialPic, true) end
     LOG("TEST note " .. face .. ": the face's ascent minus Arial's at " .. size .. " is " .. rise
         .. "; the letter's ink from 4 left and 2 above the face's text, in the face " .. box(fx0, fy0, fx1, fy1)
         .. ", in Arial " .. box(ax0, ay0, ax1, ay1))
 end
 -- (Zeroes Three's row would pass without that move: its ascent is Arial's. Wintermute's tells it apart only
 -- because the two differ, which is not left to the font's files.)
-check("Wintermute's ascent is not Arial's at this size", rises["Wintermute"] ~= 0, true)
+if fontFiles then check("Wintermute's ascent is not Arial's at this size", rises["Wintermute"] ~= 0, true) end
 LOG("TEST done: " .. failed .. " failed")

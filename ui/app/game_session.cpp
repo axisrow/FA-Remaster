@@ -722,7 +722,8 @@ struct GameSession::Picture : WorldSource {
     // (the minimap stamps the script's meshes while cam_DefaultMiniLOD is not 0: render 4a061d2)
     if (!lookApplied || (looks.minimapLod != 0) != (lookNow.minimapLod != 0)) picture.SetMinimapMeshes(looks.minimapLod != 0);
     // The cinematics' switches (UI_NisRenderIcons, ren_SelectBoxes, ren_Oblivion).
-    if (!lookApplied || looks.strategicIcons != lookNow.strategicIcons) picture.SetStrategicIcons(looks.strategicIcons);
+    if (!lookApplied || looks.strategicIcons != lookNow.strategicIcons || looks.iconsDrawn != lookNow.iconsDrawn)
+      picture.SetStrategicIcons(looks.strategicIcons && looks.iconsDrawn);
     ApplyCineMarks();  // (the selection's marks, ren_SelectBoxes, and the life bars and work bars: none while the cinematic camera shows)
     if (!lookApplied || looks.worldShown != lookNow.worldShown) picture.SetWorldShown(looks.worldShown);
     lookNow = looks;
@@ -2348,6 +2349,39 @@ void GameSession::StartReplayFile(const SessionDescription& session, const Sim& 
   Logf(LogLevel::Info, "moho64ui: this game's replay is %s", currentReplay.c_str());
 }
 
+// MOHO64UI_STREAM_TO_REPLAY=<stream>;<out.SCFAReplay> (a tool switch): a game recorded before the record wrote its
+// .SCFAReplay (only <base>.stream, .seed, .session.lua: Chris's game of 2026-12-03, "replay 42") made into one. Launched
+// from its table and seed (--session, --seed, its maps and mods), the game's header is the one this game writes
+// (ReplayHeaderBytes, as StartReplayFile writes it), and the body is the stream: Record writes the same bytes to the
+// stream and to a replay file. The file is written as the game starts, and the program ends. The run is a launch
+// like any other: it also writes its own LastGame.SCFAReplay (and its .gfp) in its user folder, so it is run with a
+// scratch --prefs; the header carries this run's script-fixes mark (sim.fixes), so the run uses the recorded game's.
+void GameSession::WriteReplayFromStream(const SessionDescription& session, const Sim& sim) {
+  static const char* const v = std::getenv("MOHO64UI_STREAM_TO_REPLAY");
+  if (!v || session.replay) return;
+  const std::string arg = v;
+  const size_t bar = arg.find(';');
+  if (bar == std::string::npos) {
+    Logf(LogLevel::Error, "moho64ui: MOHO64UI_STREAM_TO_REPLAY wants <stream>;<out.SCFAReplay>");
+    RequestExit();
+    return;
+  }
+  const std::string streamFile = arg.substr(0, bar), out = arg.substr(bar + 1);
+  const std::optional<std::string> body = hostfs::ReadFile(streamFile);
+  if (!body) {
+    Logf(LogLevel::Error, "moho64ui: cannot read %s", streamFile.c_str());
+    RequestExit();
+    return;
+  }
+  const std::string file = ReplayHeaderBytes(session, sim) + *body;
+  if (hostfs::WriteFile(out, file))
+    Logf(LogLevel::Info, "moho64ui: %s written from %s (%zu bytes of header, %zu of stream; seed %u)", out.c_str(),
+         streamFile.c_str(), file.size() - body->size(), body->size(), session.header.seed);
+  else
+    Logf(LogLevel::Error, "moho64ui: cannot write %s", out.c_str());
+  RequestExit();
+}
+
 void GameSession::Record(const std::string& bytes) {
   if (bytes.empty()) return;
   if (SavesOn()) orders_ += bytes;
@@ -2429,7 +2463,12 @@ bool GameSession::SavesOn() {
 std::string GameSession::SaveBlocked() const {
   if (!SavesOn()) return "Saving is switched off for this start (MOHO64UI_SAVES).";
   if (!sim_ || !last_ || play_ || net_) return "There is no game here that can be saved.";
+#if defined(__APPLE__)
+  // (the simulation's own memory is off there, so no start of the program would help: the engine, 2026-12-11)
+  if (!CanSaveGame(*sim_)) return "Saving a game does not work on a Mac yet.";
+#else
   if (!CanSaveGame(*sim_)) return "The memory a saved game needs was not free when this game started. Start FA Remastered again to save your next game.";
+#endif
   return {};
 }
 
@@ -3494,6 +3533,7 @@ void GameSession::OpenRecords(const SessionDescription& session, const Sim& sim)
   orders_.clear();
   const ReplayHeader& h = session.header;
   StartReplayFile(session, sim);
+  WriteReplayFromStream(session, sim);
   if (!session.replay) OpenProofWrite(sim);  // (the replay proof beside it; a replay's compare is FinishLoad's)
   if (stream_) std::fclose(stream_), stream_ = nullptr;
   if (recordReplay_) std::fclose(recordReplay_), recordReplay_ = nullptr;

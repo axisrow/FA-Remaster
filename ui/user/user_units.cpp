@@ -45,7 +45,7 @@ class UserUnit : public ScriptObject {
  public:
   UnitView view;
   bool gone = false;  // the simulation no longer has it
-  std::string customName;
+  std::string customName;  // the simulation's (TakeCustomNames), or the one the player has just typed
   std::vector<std::string> selectionSets;
   // Its blueprint's record as last looked up, and for which blueprint (BlueprintOf): a category
   // test over thousands of units looks each up once, not each time.
@@ -166,6 +166,20 @@ struct OrderGraph {
 struct UnitStore : UserState::Extra {
   std::map<uint32_t, std::unique_ptr<UserUnit>> units;
   std::vector<UserUnit*> selection;
+  // The units the simulation gives names (NamedUnits) at this sync and the one before; and the names the player has
+  // typed which it has not taken yet: shown at once, for ten syncs at most (then the simulation turned them down).
+  std::vector<std::pair<uint32_t, std::string>> named, namedBefore;
+  struct Typed {
+    std::string name;
+    uint64_t until = 0;
+  };
+  std::map<uint32_t, Typed> typedNames;
+  // UI_SelectByCategory +idle +goto: the units it took last, and whether its next use shows them from close by.
+  struct IdleSteps {
+    std::vector<uint32_t> units;
+    bool close = false;
+  };
+  std::optional<IdleSteps> idleSteps;
   std::vector<UserUnit*> capsOwn;  // (RightClickOrder's list of the selection's own units, kept for its room)
   // GetRolloverInfo's last answer (a registry reference, LUA_NOREF for none) and for which unit.
   int rolloverRef = LUA_NOREF;
@@ -177,6 +191,7 @@ struct UnitStore : UserState::Extra {
   float reclaimAt[3] = {0, 0, 0}, reclaimWithin = -1;
   bool reclaimAnswer = false;
   bool reporting = false;  // inside OnSelectionChanged
+  std::map<std::string, float> iconFrom;  // (IconFrom's answers, by blueprint)
   // The selection's size as SetSelection last left it (the session's +0x4ac, written at 0x896387): a unit gone from
   // the simulation leaves the selection without a word (RefreshUserUnits), and CheckForNecessaryUIRefresh, after the
   // beat's OnSync, finds the selection smaller than this.
@@ -396,6 +411,12 @@ void ReportSelection(lua_State* L, const std::vector<UserUnit*>& before, const s
 // SelectionListener among them: 0x869060 calls OnSelectionChanged), and only the set of ids it hands the simulation
 // (0x8964cf) and UI_EndCommandMode (0x8964d1) wait for something added or removed (0x89638d); ours keeps its other
 // callers' old way (nothing when nothing changes).
+std::vector<uint32_t> IdsOf(const std::vector<UserUnit*>& units) {
+  std::vector<uint32_t> ids;
+  for (const UserUnit* u : units) ids.push_back(u->view.id);
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
 void SetSelection(lua_State* L, std::vector<UserUnit*> now, bool always = false) {
   UnitStore& store = Store(L);
   if (now == store.selection && !always) {
@@ -404,6 +425,8 @@ void SetSelection(lua_State* L, std::vector<UserUnit*> now, bool always = false)
   }
   std::vector<UserUnit*> before = store.selection;
   store.selection = std::move(now);
+  // (IdleUnitSelector::OnEvent 0x865540: another selection, and +idle +goto begins anew)
+  if (store.idleSteps && store.idleSteps->units != IdsOf(store.selection)) store.idleSteps.reset();
   store.selectionSetSize = store.selection.size();  // (0x89637b .. 0x896387)
   ReportSelection(L, before, store.selection);
 }
@@ -736,8 +759,9 @@ void ShowUnit(lua_State* L, const UserUnit* u, float seconds) {
 //   is selected);
 // - the command's two more: without engineers and commanders (+excludeengineers), and the world
 //   camera goes to what was selected (+goto: one unit as UISelectAndZoomTo shows it, several by
-//   the box around them all). With +idle the original's camera goes from one idle unit to the
-//   next with each use (0x865590, not read): here it goes to the selection as without.
+//   the box around them all). With +idle as well the steps of one selection
+//   (READ, IdleUnitSelector::CycleCameraFocus 0x865590): the first use only selects; the next goes to it at the zoom
+//   there is; the one after shows it from close by; then these two in turn. Another selection begins anew.
 // False when the expression cannot be read.
 bool SelectUnitsByCategory(lua_State* L, const char* expr, bool add, bool inView, bool nearest, bool idle, bool goTo,
                            bool noEngineers) {
@@ -787,7 +811,19 @@ bool SelectUnitsByCategory(lua_State* L, const char* expr, bool add, bool inView
     }
   }
   if (best && std::find(now.begin(), now.end(), best) == now.end()) now.push_back(best);
-  if (goTo && now.size() == 1) {
+  if (goTo && idle && !now.empty()) {
+    if (!store.idleSteps) {
+      store.idleSteps = UnitStore::IdleSteps{IdsOf(now), false};
+    } else if (!store.idleSteps->close) {
+      WorldCameraGoTo(L, IdsOf(now));
+      store.idleSteps->close = true;
+    } else {
+      float lo[3], hi[3];
+      UnitBox(L, now[0], lo, hi);
+      WorldCameraShowBox(L, lo, hi, 0);
+      store.idleSteps->close = false;
+    }
+  } else if (goTo && now.size() == 1) {
     ShowUnit(L, now[0], 0);
   } else if (goTo && !now.empty()) {
     float lo[3], hi[3];
@@ -1023,8 +1059,9 @@ int l_ListFalse(lua_State* L) {
   return 1;
 }
 // GetIsPaused(units), GetIsAutoMode(units), GetIsAutoSurfaceMode(units), GetScriptBit(units, bit):
-// what the order buttons show as switched on: true when any of the units has it (INFERRED: any,
-// not all; the original's functions are not read).
+// what the order buttons show as switched on: true when any of the units has it (READ: the loops of
+// 0x8baa70 and 0x8bbc10, and the original's own help, "See if anyone in the list is auto building"); a script bit
+// counts only for a unit that has that toggle now (its attributes' caps, 0x8bbd5e).
 template <bool UnitStateView::*Field>
 int l_ListSwitch(lua_State* L) {
   std::vector<UserUnit*> list;
@@ -1044,7 +1081,7 @@ int l_GetScriptBit(lua_State* L) {
   bool any = false;
   for (UserUnit* u : list) {
     UnitStateView s;
-    if (!u->gone && bit >= 0 && bit < 32 && StateOf(L, u, &s) && (s.scriptBits & (1u << bit))) any = true;
+    if (!u->gone && bit >= 0 && bit < 32 && (u->view.toggleCaps & (1u << bit)) && StateOf(L, u, &s) && (s.scriptBits & (1u << bit))) any = true;
   }
   lua_pushboolean(L, any);
   return 1;
@@ -1277,10 +1314,6 @@ int l_GetCustomName(lua_State* L) {
   if (u->customName.empty()) lua_pushnil(L);
   else lua_pushstring(L, u->customName.c_str());
   return 1;
-}
-int l_SetCustomName(lua_State* L) {
-  CheckUnit(L, 1)->customName = lua_isstring(L, 2) ? lua_tostring(L, 2) : "";
-  return 0;
 }
 // GetStat(name [, default]): a statistic the unit's script keeps; {Value = default} without a
 // simulation to read them from (with one: l_GetStatNow).
@@ -1639,10 +1672,10 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
                  {"Patrol", CommandType::Patrol, false},
                  {"AggressiveMove", CommandType::AggressiveMove, false},
                  {"BuildMobile", CommandType::BuildMobile, false},
-                 // (orders of their buttons alone: the commander's overcharge, a missile or a
-                 // nuke at a place, a teleport; they go out as the order with its target, what
-                 // the unit does with it is the simulation's)
-                 {"OverCharge", CommandType::OverCharge, false},
+                 // (orders of their buttons alone: the commander's overcharge, only on a unit (0x821842); a missile or
+                 // a nuke at a unit or a place, a teleport; they go out as the order with its target, what the unit
+                 // does with it is the simulation's)
+                 {"OverCharge", CommandType::OverCharge, true},
                  {"Tactical", CommandType::Tactical, false},
                  {"Nuke", CommandType::Nuke, false},
                  {"Teleport", CommandType::Teleport, false},
@@ -1654,7 +1687,7 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
                  {"Transport", CommandType::TransportUnloadUnits, false},
                  {"Ferry", CommandType::Ferry, false},
                  {"Sacrifice", CommandType::Sacrifice, true},
-                 {"Guard", CommandType::Guard, true},
+                 {"Guard", CommandType::Guard, false},  // (a unit, or a place: below)
                  {"Repair", CommandType::Repair, true},
                  {"Reclaim", CommandType::Reclaim, true},
                  {"Capture", CommandType::Capture, true}};
@@ -1675,6 +1708,39 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
   std::vector<UserUnit*> units;
   for (UserUnit* u : Store(L).selection)
     if (!u->gone && !u->view.dead && u->view.army == focusArmy + 1) ids.push_back(u->view.id), units.push_back(u);
+  auto keepOnly = [&](auto&& keep) {
+    units.erase(std::remove_if(units.begin(), units.end(), [&](UserUnit* u) { return !keep(u); }), units.end());
+    ids.clear();
+    for (UserUnit* u : units) ids.push_back(u->view.id);
+  };
+  // A Ferry goes to the selection's air transports alone (the split 0x81e700: TRANSPORTATION and AIR, no
+  // AIRSTAGINGPLATFORM; its case 0x8215fd tests that there are any).
+  if (type == CommandType::Ferry)
+    keepOnly([&](UserUnit* u) { return InCategory(L, u, "TRANSPORTATION") && InCategory(L, u, "AIR") && !InCategory(L, u, "AIRSTAGINGPLATFORM"); });
+  // A Guard of a place (no unit under the mouse: 0x8203ce) goes to the mobile units alone; more than one get it with
+  // a formation, as a Move (0x8204b2; real replays hold it so), one without (0x82058c).
+  if (type == CommandType::Guard && entity == 0xffffffffu) keepOnly([&](UserUnit* u) { return InCategory(L, u, "MOBILE"); });
+  // Unload at a place with cargo picked in the construction panel (its buttons of the units on board put them on the
+  // session's extra list, AddToSessionExtraSelectList): only those are set down. The order is then
+  // TransportUnloadSpecificUnits for the selection and the picked units together (0x821174..0x82139d; about a third
+  // of the unload orders of the lab's real replays are this one), or a Move when every one picked is a POD.
+  bool podsLeave = false;
+  if (type == CommandType::TransportUnloadUnits && entity == 0xffffffffu && !ids.empty()) {
+    bool any = false, allPods = true;
+    for (uint32_t id : Store(L).extraSelect) {
+      auto it = Store(L).units.find(id);
+      if (it == Store(L).units.end() || it->second->gone || it->second->view.dead || it->second->view.army != focusArmy + 1) continue;
+      UserUnit* u = it->second.get();
+      any = true;
+      allPods = allPods && InCategory(L, u, "POD");
+      if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id), units.push_back(u);
+    }
+    if (any) {
+      podsLeave = allPods;
+      type = allPods ? CommandType::Move : CommandType::TransportUnloadSpecificUnits;
+      name = allPods ? "Move" : "TransportUnloadSpecificUnits";
+    }
+  }
   // A building order goes out with the selection as it stands, an empty one too (READ 2026-10-20): the build
   // dragger's release (FA exe 0x823220) gives each site that passes its test to ISSUE_Command (0x8b05e0 ->
   // 0x8b0180) with the session's selection (+0x4a0), and neither looks at the set's size; the client writes the
@@ -1704,7 +1770,8 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
   // (An AggressiveMove, FAF's attack-move by Alt and a right click, too: the 468 of the three FAF replays in
   // replays/mp all carry formation 0, the heading and scale 1, one unit alone as well, and none is a
   // FormAggressiveMove.)
-  const bool forms = type == CommandType::Move || type == CommandType::AggressiveMove ||
+  const bool forms = (type == CommandType::Move && !podsLeave) || type == CommandType::AggressiveMove ||
+                     (type == CommandType::Guard && entity == 0xffffffffu && units.size() > 1) ||
                      (type == CommandType::Patrol && units.size() > 1) || (type == CommandType::Attack && entity != 0xffffffffu);
   // Where the units are, or with Shift (an order queued) where each one's last queued order is (CFormation
   // ChooseFormation 0x8384c0 takes the end of each unit's queue when it has one): the mean is the formation's
@@ -1732,7 +1799,9 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
           at[0] = q.back().position[0], at[1] = q.back().position[2];
           hasEnd = true;
         }
-        endsInPatrol = !q.empty() && (q.back().type == static_cast<int>(CommandType::Patrol) || q.back().type == static_cast<int>(CommandType::FormPatrol));
+        endsInPatrol = !q.empty() && (type == CommandType::Ferry ? q.back().type == static_cast<int>(CommandType::Ferry)
+                                                                 : q.back().type == static_cast<int>(CommandType::Patrol) ||
+                                                                       q.back().type == static_cast<int>(CommandType::FormPatrol));
       }
     }
     if (endsInPatrol) {
@@ -1745,6 +1814,11 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
   }
   if (!units.empty()) mean[0] /= static_cast<float>(units.size()), mean[1] /= static_cast<float>(units.size());
   if (startCount > 0) startMean[0] /= static_cast<float>(startCount), startMean[1] /= static_cast<float>(startCount);
+  // A Ferry is a route too (0x8216bd): the first click gives its two ends, where the transports are (or their last
+  // queued orders end) and the place clicked; only when every transport's queue ends in a Ferry is the click one more
+  // point (0x81e2e0, the whole selection at once). (OURS: without Shift it is always two. The original asks the queue
+  // then as well, though the order clears it: a route given anew over an old one was left with a single point.)
+  if (type == CommandType::Ferry && patrolEnds.size() < units.size()) patrolEnds.clear();
   // Ctrl with more than one unit: an attack on a unit goes as FormAttack (SCommandModeData::HandleEvent 0x81fe4c;
   // FAF's exe leaves a Move as it is: its 0x82074d skips the original's FormMove).
   if (ctrl && units.size() > 1 && type == CommandType::Attack && entity != 0xffffffffu) {
@@ -1818,18 +1892,19 @@ bool IssueOrder(lua_State* L, const std::string& order, float x, float y, float 
   // units are (on the ground), clearing the queue unless Shift; then the target, queued. With Shift, a unit whose
   // queue ends in a patrol gets only the target (per unit: the note at patrolEnds above).
   std::vector<uint32_t> startOthers, startFactories;
-  if (type == CommandType::Patrol || type == CommandType::FormPatrol) {
+  const bool route = type == CommandType::Patrol || type == CommandType::FormPatrol || type == CommandType::Ferry;
+  if (route) {
     auto fresh = [&](uint32_t id) { return std::find(patrolEnds.begin(), patrolEnds.end(), id) == patrolEnds.end(); };
     for (uint32_t id : others)
       if (fresh(id)) startOthers.push_back(id);
     for (uint32_t id : factories)
       if (fresh(id)) startFactories.push_back(id);
   }
-  if ((type == CommandType::Patrol || type == CommandType::FormPatrol) && (patrolEnds.empty() || !startOthers.empty() || !startFactories.empty())) {
+  if (route && (patrolEnds.empty() || !startOthers.empty() || !startFactories.empty())) {
     StreamIssueData start = d, startRally = rally;
     float ground = y;
     // (hasStartEnd only with Shift; without, startMean = the mean of the units' places, as `mean`)
-    const float* from = hasStartEnd ? startEnd : startCount > 0 ? startMean : mean;
+    const float* from = type == CommandType::Ferry ? mean : hasStartEnd ? startEnd : startCount > 0 ? startMean : mean;
     if (const auto& height = UserState::From(L)->config().groundHeight) ground = height(from[0], from[1]);
     start.target.type = startRally.target.type = 2;
     start.target.pos.x = startRally.target.pos.x = from[0];
@@ -1871,7 +1946,8 @@ bool IssueFormationOrder(lua_State* L, const std::string& order, float x, float 
   return IssueOrder(L, order, x, y, z, entity, clear, std::string(), ctrl, form, heading);
 }
 
-// A Script order at a place: what a left click does while the script's order mode is
+// A Script order at a place, or at the unit under the mouse (0x821acf; real replays hold both, with the unit's own place
+// as the table's Location): what a left click does while the script's order mode is
 // RULEUCC_Script (FAF's attack-move, an ability). The game's own script decides whether and with
 // what the order goes out: `/lua/user/userscriptcommand.lua` VerifyScriptCommand(command) answers
 // with the order's Lua value ({TaskName, Location, UserValidated, ...}) and the units it may go to
@@ -1879,8 +1955,13 @@ bool IssueFormationOrder(lua_State* L, const std::string& order, float x, float 
 // replays hold the order so: type Script, the place as its target, the table as its Lua value,
 // no formation. (How the original builds the table it hands the script is not read: it gets the
 // same one OnCommandIssued gets.)
-bool IssueScriptAt(lua_State* L, float x, float y, float z, bool clear) {
+bool IssueScriptAt(lua_State* L, float x, float y, float z, uint32_t entity, bool clear) {
   if (!UserState::From(L)->HasSim()) return false;
+  if (entity != 0xffffffffu) {
+    auto it = Store(L).units.find(entity);
+    if (it == Store(L).units.end() || it->second->gone) entity = 0xffffffffu;
+    else x = it->second->view.position[0], y = it->second->view.position[1], z = it->second->view.position[2];
+  }
   const int focusArmy = FocusArmyNow(L);
   std::vector<uint32_t> ids;
   std::vector<UserUnit*> units;
@@ -1910,8 +1991,13 @@ bool IssueScriptAt(lua_State* L, float x, float y, float z, bool clear) {
   lua_pushstring(L, "Target");
   lua_newtable(L);
   lua_pushstring(L, "Type");
-  lua_pushstring(L, "Position");
+  lua_pushstring(L, entity != 0xffffffffu ? "Entity" : "Position");
   lua_rawset(L, -3);
+  if (entity != 0xffffffffu) {
+    lua_pushstring(L, "EntityId");
+    lua_pushstring(L, std::to_string(entity).c_str());
+    lua_rawset(L, -3);
+  }
   lua_pushstring(L, "Position");
   PushVector(L, x, y, z);
   lua_rawset(L, -3);
@@ -1950,11 +2036,12 @@ bool IssueScriptAt(lua_State* L, float x, float y, float z, bool clear) {
   }
   StreamIssueData d;
   d.type = static_cast<int>(CommandType::Script);
-  d.target.type = 2;
+  d.target.type = entity != 0xffffffffu ? 1 : 2;
+  if (entity != 0xffffffffu) d.target.entity = entity;
   d.target.pos.x = x, d.target.pos.y = y, d.target.pos.z = z;
   SerializeLua(L, result, &d.lua);
   IssueToUnits(L, ids, d, clear);
-  ReportCommandIssued(L, "Script", units, x, y, z, clear, std::string(), 0xffffffffu, result);
+  ReportCommandIssued(L, "Script", units, x, y, z, clear, std::string(), entity, result);
   lua_settop(L, top);
   return true;
 }
@@ -2004,8 +2091,8 @@ uint32_t UnitNearPlace(lua_State* L, float x, float z, float radius) {
 // The right click's transport orders, issued as the original issues them:
 // - "CallTransport" (FA exe 0x820e01): TransportLoadUnits aimed at the hovered unit, the factories among the
 //   selection (RALLYPOINT, split by 0x81e610) as their factory order, the rest as theirs; the hovered transport
-//   is added to the units ordered (INFERRED: so that it comes to meet them) unless it is an air staging platform
-//   or a ferry beacon that is no carrier.
+//   is added to each of the two that has any (0x820f53, 0x820f9a; INFERRED why: so that it comes to meet them),
+//   unless it is an air staging platform or a ferry beacon; a carrier always is.
 // - "Transport" (0x821014): a teleport beacon with a TELEPORTATION unit selected: TransportUnloadUnits aimed at
 //   the beacon; else TransportReverseLoadUnits aimed at the hovered unit, for the whole selection.
 // The queue is cleared unless Shift is held.
@@ -2030,9 +2117,9 @@ bool IssueTransportOrderAt(lua_State* L, const std::string& order, uint32_t enti
     d.type = static_cast<int>(CommandType::TransportLoadUnits);
     name = "TransportLoadUnits";
     for (UserUnit* u : units) (InCategory(L, u, "RALLYPOINT") ? factories : others).push_back(u->view.id);
-    const bool joins = !InCategory(L, hover, "AIRSTAGINGPLATFORM") &&
-                       !(InCategory(L, hover, "FERRYBEACON") && !InCategory(L, hover, "CARRIER"));
-    if (joins && std::find(others.begin(), others.end(), entity) == others.end()) others.push_back(entity);
+    if (InCategory(L, hover, "CARRIER") || (!InCategory(L, hover, "AIRSTAGINGPLATFORM") && !InCategory(L, hover, "FERRYBEACON")))
+      for (std::vector<uint32_t>* ordered : {&others, &factories})
+        if (!ordered->empty() && std::find(ordered->begin(), ordered->end(), entity) == ordered->end()) ordered->push_back(entity);
   } else if (order == "Transport") {
     bool teleporter = false;
     for (UserUnit* u : units) teleporter = teleporter || InCategory(L, u, "TELEPORTATION");
@@ -2736,6 +2823,20 @@ int l_UnitProcessInfo(lua_State* L) {
   Writer(L).ProcessInfoPair(u->view.id, key, value);
   return 0;
 }
+// SetCustomName(name) (FA exe 0x8c3600, READ): the name goes to the simulation as the info pair "CustomName" (so it is
+// in the replay, and the others see it), and nothing is written here. Ours writes it at once as well, so that it
+// shows without waiting for a beat; the simulation takes it for the player's own units only, so here too.
+int l_SetCustomName(lua_State* L) {
+  UserUnit* u = CheckUnit(L, 1);
+  const std::string name = lua_isstring(L, 2) ? lua_tostring(L, 2) : "";
+  if (UserState::From(L)->HasSim()) {
+    if (u->gone || u->view.dead || u->view.army != FocusArmyNow(L) + 1) return 0;
+    Writer(L).ProcessInfoPair(u->view.id, "CustomName", name);
+  }
+  u->customName = name;
+  if (UserState::From(L)->HasSim()) Store(L).typedNames[u->view.id] = {name, UserState::From(L)->syncCount + 10};
+  return 0;
+}
 // SetPaused(units, paused), SetAutoMode(units, on), SetFireState(units, state),
 // ToggleFireState(units, currentState), ToggleScriptBit(units, bit, currentState)
 int l_SetPaused(lua_State* L) {
@@ -3267,8 +3368,13 @@ int l_GetStatNow(lua_State* L) {
 // GetRolloverInfo() (FA exe 0x842920; a unit's table 0x8421f0): what the mouse is over in the
 // world, nil for nothing. A unit: blueprintId, health, maxHealth, kills, the economy and silo
 // numbers, fuelRatio, shieldRatio, workProgress, userUnit, entityId (a string), armyIndex (from
-// 0), teamColor, customName; and `focus`, the same table for what it works on. (The original
-// also tells of things that are not units, and of `focusUpgrade` / `focusProp`.)
+// 0), teamColor, customName; and of what it is at, the first there is (READ 2026-12-11, 0x8429eb .. 0x842b27):
+// - `focus`, a small one (0x8427e0: blueprintId, health, maxHealth; "unknown" alone for a thing not made out): what its
+//   weapon aims at (Unit::SetTargetBlipEntity 0x6a7680; the first weapon that can attack it). A moving thing is made out while it is seen, a building once seen;
+// - `focusUpgrade`, the same table as the unit's for the building an upgrade puts up (the unit in state 6, Upgrading);
+// - `focus`, the same table for what else it works on;
+// - `focusProp` for a prop (0x842770: blueprintId, fractionComplete): not built, no script of the game asks for it;
+// - `guarded`, the same table for the unit it guards.
 void PushRollover(lua_State* L, UserUnit* u, bool withFocus) {
   UnitStateView s;
   StateOf(L, u, &s);
@@ -3309,9 +3415,33 @@ void PushRollover(lua_State* L, UserUnit* u, bool withFocus) {
   num("armyIndex", u->view.army - 1);
   str("teamColor", ArmyColorOf(L, u->view.army));
   if (!u->customName.empty()) str("customName", u->customName);
-  // A unit that works on itself (a commander's enhancement: work under way and nothing it works
-  // on): `focusUpgrade`, by which the game's unit panel shows the work's per cent. INFERRED: the
-  // original's table for it is not read (0x8421f0); the script only asks whether it is there.
+  // A unit that works on itself (a commander's enhancement: work under way and nothing it works on). OURS: the original
+  // gives `focusUpgrade` only for a building's upgrade (0x842a9a); so the game's unit panel shows an enhancement's per
+  // cent too.
+  if (withFocus && s.weaponTarget != 0xffffffffu) {
+    auto& units = Store(L).units;
+    auto it = units.find(s.weaponTarget);
+    if (it != units.end() && !it->second->gone) {
+      const UserUnit* t = it->second.get();
+      const uint32_t recon = ReconBitsOf(L, t);
+      const bool known = (recon & (MotionTypeOf(L, t->view.blueprint) != 0 ? kReconSeenNow : kReconSeenNow | kReconSeenEver)) != 0;
+      lua_pushstring(L, "focus");
+      lua_newtable(L);
+      lua_pushstring(L, "blueprintId");
+      lua_pushstring(L, known ? t->view.blueprint.c_str() : "unknown");
+      lua_rawset(L, -3);
+      if (known) {
+        lua_pushstring(L, "health");
+        lua_pushnumber(L, t->view.health);
+        lua_rawset(L, -3);
+        lua_pushstring(L, "maxHealth");
+        lua_pushnumber(L, t->view.maxHealth);
+        lua_rawset(L, -3);
+      }
+      lua_rawset(L, -3);
+      return;
+    }
+  }
   if (withFocus && s.focus == 0xffffffffu && u->view.workProgress > 0) {
     lua_pushstring(L, "focusUpgrade");
     lua_newtable(L);
@@ -3324,7 +3454,16 @@ void PushRollover(lua_State* L, UserUnit* u, bool withFocus) {
     UnitStore& store = Store(L);
     auto it = store.units.find(s.focus);
     if (it != store.units.end() && !it->second->gone) {
-      lua_pushstring(L, "focus");
+      lua_pushstring(L, it->second->view.creator == u->view.id && BeingUpgraded(L, nullptr, it->second.get()) ? "focusUpgrade"
+                                                                                                              : "focus");
+      PushRollover(L, it->second.get(), false);
+      lua_rawset(L, -3);
+    }
+  } else if (withFocus && s.guarded != 0xffffffffu) {
+    UnitStore& store = Store(L);
+    auto it = store.units.find(s.guarded);
+    if (it != store.units.end() && !it->second->gone) {
+      lua_pushstring(L, "guarded");
       PushRollover(L, it->second.get(), false);
       lua_rawset(L, -3);
     }
@@ -3729,10 +3868,27 @@ int SelectionPriorityOf(lua_State* L, const UserUnit* u) {
   return priority;
 }
 
+// The mesh's IconFadeInZoom (Display.Mesh, RMeshBlueprint +0x70; 130 without one, as the renderer's icons take it): the
+// width of the view at the unit from which on the original shows its strategic icon.
+static float IconFrom(lua_State* L, UnitStore& store, const std::string& blueprint) {
+  auto [it, fresh] = store.iconFrom.try_emplace(blueprint, 130.0f);
+  if (!fresh) return it->second;
+  const int top = lua_gettop(L);
+  PushBlueprint(L, blueprint);
+  for (const char* key : {"Display", "Mesh", "IconFadeInZoom"}) {
+    if (!lua_istable(L, -1)) break;
+    lua_pushstring(L, key);
+    lua_rawget(L, -2);
+  }
+  if (lua_isnumber(L, -1)) it->second = static_cast<float>(lua_tonumber(L, -1));
+  lua_settop(L, top);
+  return it->second;
+}
+
 // (The original, CWldSession::DrawEconomyOverlay 0x858d80: the focus army's units in the camera's
 // view, E = (energyProduced - energyRequested) * 10 and M the same for mass, a unit left out when
 // both are 0. Ours are a second already: produced and consumptionPerSecond, as GetEconData gives
-// them. INFERRED, not built: its distance cutoff per unit.)
+// them. One far enough to be its icon is left out where they are drawn: EconomyMark::iconFrom.)
 void EconomyMarks(lua_State* L, std::vector<EconomyMark>* out) {
   UserState* user = UserState::From(L);
   const int focus = user->economyCopied ? user->focusArmyCopy : -1;
@@ -3743,7 +3899,8 @@ void EconomyMarks(lua_State* L, std::vector<EconomyMark>* out) {
     if (!StateOf(L, u.get(), &st)) continue;
     const float energy = st.produced[0] - st.consumptionPerSecond[0], mass = st.produced[1] - st.consumptionPerSecond[1];
     if (energy == 0 && mass == 0) continue;
-    out->push_back({{u->view.position[0], u->view.position[1], u->view.position[2]}, energy, mass});
+    out->push_back({{u->view.position[0], u->view.position[1], u->view.position[2]}, energy, mass,
+                    IconFrom(L, static_cast<UnitStore&>(*user->units), u->view.blueprint)});
   }
 }
 
@@ -4015,6 +4172,29 @@ void BuildSpacingOf(lua_State* L, const std::string& blueprint, float* alongX, f
   *alongX = size[0], *alongZ = size[1];
 }
 
+void FootprintOf(lua_State* L, const std::string& blueprint, float* sizeX, float* sizeZ) {
+  float* out[2] = {sizeX, sizeZ};
+  const char* fields[2] = {"SizeX", "SizeZ"};
+  *sizeX = *sizeZ = 1;
+  PushBlueprint(L, blueprint);
+  if (lua_istable(L, -1)) {
+    lua_getfield(L, -1, "Footprint");
+    for (int i = 0; i < 2; ++i) {
+      for (int from : {-1, -2}) {  // (the Footprint table, then the blueprint)
+        if (!lua_istable(L, from)) continue;
+        lua_getfield(L, from, fields[i]);
+        const float size = lua_isnumber(L, -1) ? std::ceil(static_cast<float>(lua_tonumber(L, -1))) : 0.0f;
+        lua_pop(L, 1);
+        if (size < 1) continue;
+        *out[i] = size;
+        break;
+      }
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
 const BuildTemplate* ActiveBuildTemplate(lua_State* L) {
   UserState* user = UserState::From(L);
   if (!user->units) return nullptr;
@@ -4196,6 +4376,7 @@ void StandingSitesForWorld(lua_State* L, const std::vector<uint32_t>& ids, std::
     s.site.blueprint = u->view.blueprint;
     for (int i = 0; i < 3; ++i) s.site.position[i] = u->view.position[i];
     s.unit = id;
+    s.iconFrom = IconFrom(L, store, u->view.blueprint);
     out->push_back(s);
   }
 }
@@ -6028,6 +6209,31 @@ void CheckViews(Sim& sim, UnitStore& store, const std::vector<UnitView>& views, 
   if ((c.readySyncs + c.hereSyncs) % 1000 == 0) c.Say("so far");
 }
 
+// After a beat: the units' names as the simulation has them, every army's (FAF's script names each commander after its
+// player). A unit that died keeps the name it had.
+void TakeCustomNames(lua_State* L, const Sim& sim, UnitStore& store) {
+  std::swap(store.named, store.namedBefore);
+  NamedUnits(sim, &store.named);
+  if (store.named.empty() && store.namedBefore.empty() && store.typedNames.empty()) return;
+  auto alive = [&](uint32_t id) -> UserUnit* {
+    auto it = store.units.find(id);
+    return it == store.units.end() || it->second->gone || it->second->view.dead ? nullptr : it->second.get();
+  };
+  for (const auto& [id, name] : store.namedBefore)
+    if (UserUnit* u = alive(id)) u->customName.clear();
+  for (const auto& [id, name] : store.named)
+    if (UserUnit* u = alive(id)) u->customName = name;
+  const uint64_t now = UserState::From(L)->syncCount;
+  for (auto it = store.typedNames.begin(); it != store.typedNames.end();) {
+    const uint32_t id = it->first;
+    auto has = std::find_if(store.named.begin(), store.named.end(), [&](const auto& n) { return n.first == id; });
+    const std::string theirs = has == store.named.end() ? std::string() : has->second;
+    const bool waits = theirs != it->second.name && now < it->second.until;
+    if (UserUnit* u = alive(id)) u->customName = waits ? it->second.name : theirs;
+    it = waits ? std::next(it) : store.typedNames.erase(it);
+  }
+}
+
 // After a beat: the interface's units follow the simulation's.
 void RefreshUserUnits(lua_State* L) {
   Sim* sim = TheSim(L);
@@ -6083,6 +6289,7 @@ void RefreshUserUnits(lua_State* L) {
     slot->gone = false;
     if (slot->view.creator != oldCreator && slot->view.creator != 0xffffffffu) newCreator.push_back(slot.get());
   }
+  TakeCustomNames(L, *sim, store);
   // A unit made by a factory joins the factory's control groups (FA exe UserUnit::UpdateUnitData 0x8c0750: when the
   // unit's creator changes and the creator is a FACTORY, UserUnit::AddToSelectionSet 0x8bff30): each of the
   // factory's selection sets is added to the unit, then the game's script hears of it,
@@ -6327,7 +6534,7 @@ void RegisterUserUnitBindings(lua_State* L) {
   SetGlobal(L, "DecreaseBuildCountInQueue", l_DecreaseBuildCountInQueue);
   SetGlobal(L, "DeleteCommand", l_DeleteCommand);
   SetGlobal(L, "RenderOverlayEconomy", l_RenderOverlayEconomy);
-  // moho64ui_EconomyMarks() -> the economy overlay's numbers now, each {energy, mass}; the host's
+  // moho64ui_EconomyMarks() -> the economy overlay's numbers now, each {energy, mass, iconFrom}; the host's
   // own function for tests.
   lua_register(L, "moho64ui_EconomyMarks", [](lua_State* L) -> int {
     std::vector<EconomyMark> marks;
@@ -6340,6 +6547,9 @@ void RegisterUserUnitBindings(lua_State* L) {
       lua_rawset(L, -3);
       lua_pushstring(L, "mass");
       lua_pushnumber(L, marks[i].mass);
+      lua_rawset(L, -3);
+      lua_pushstring(L, "iconFrom");
+      lua_pushnumber(L, marks[i].iconFrom);
       lua_rawset(L, -3);
       lua_rawseti(L, -2, static_cast<int>(i + 1));
     }

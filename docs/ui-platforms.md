@@ -2,9 +2,7 @@
 
 From the interface chat, 2026-10-16. Chris approved Vulkan for Linux and Mac (Mac = M1); there is no
 Linux or Mac machine here, so on those systems nothing below has run: it is built, and tried on
-Windows through the same code where that is possible. A first run on a Mac came on 11 December 2026;
-what ran there and what a Mac needed is in the README's "Linux and macOS". The text below is that of
-October.
+Windows through the same code where that is possible.
 
 ## Where it stands
 
@@ -26,7 +24,10 @@ public headers (zlib licence, `ui/third_party/SDL3`) and stb_truetype 1.26 (publ
   x86_64-linux-gnu, aarch64-macos), `--headless` links without SDL.
 - Tried on Windows, the only system here: a test build draws the text with stb_truetype
   (`--define MOHO64UI_STB_FONTS`): the front end's text-measuring tests pass as with GDI and the
-  main menu's text lies on the same pixels. A test build runs through SDL (`--sdl --sdl-lib <the
+  main menu's text lies on the same pixels. A character the game's face has not (Cyrillic in the menu's
+  faces) comes from the game's Arial there (reported and fixed by axisrow, pull request 17; tried here
+  2026-12-11 with that build: `ui/tests/font_fallback.lua -- /fontfiles`, 0 failed, 5 without the fix,
+  and 13 front-end tests green). A test build runs through SDL (`--sdl --sdl-lib <the
   SDL3 mingw package's lib>`): `ui/tests/sdl_input.lua` puts events into SDL's own queue and checks
   what the interface hears (keys, characters, modifiers, clicks, double clicks, the wheel).
 - A Mac's Cmd is the game's Ctrl (Chris, 2026-10-16: "that should be fine"): the Cmd key's events carry
@@ -186,8 +187,7 @@ the Ubuntu's build packages himself (cmake, ninja, pkg-config and the X11, Wayla
    the world's picture (the renderer's Vulkan on the SDL window's surface: `SDL_WINDOW_VULKAN`,
    `SDL_Vulkan_GetInstanceExtensions` / `SDL_Vulkan_CreateSurface` handed to
    `WorldPicture::UseHostSurface`, the renderer's answer to ui request 29). Written to the
-   specifications, untried on Linux hardware; on a Mac it ran on 11 December 2026 as far as the window,
-   the text and the main menu.
+   specifications, untried.
 2. Retina screens: the window is in points now; the interface could draw in pixels and keep its
    pixel-for-pixel layout at a scale.
 3. Packaging: a release folder needs SDL3 (Linux and Mac: the system's), the Vulkan loader and DXC's
