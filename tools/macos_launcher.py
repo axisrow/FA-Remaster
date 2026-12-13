@@ -13,14 +13,14 @@ Writes two programs, as Steam makes them for a game it installed:
                                         "FA Remastered" and by "Supreme Commander" (CFBundleAlternateNames).
 The program opens the Vulkan loader and the shader compiler by their names, and a Mac does not look into Homebrew's
 folders by itself, so the launcher sets DYLD_LIBRARY_PATH to Homebrew's (/opt/homebrew/lib) and to the build's folder,
-where libdxcompiler.dylib must lie (README, Linux and macOS). --icon is one picture, for both programs; Steam keeps a
+where libdxcompiler.dylib must lie (docs/macos-fork.md). --icon is one picture, for both programs; Steam keeps a
 small one of this game in its cache (appcache/librarycache/9420). Run it again to rewrite both. Exit code 0 = written.
 """
 import argparse, os, plistlib, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = "FA Remastered"
-HOMEBREW = "/opt/homebrew/lib"  # Apple Silicon's: the build is for Apple Silicon (README, Linux and macOS)
+HOMEBREW = "/opt/homebrew/lib"  # Apple Silicon's: the build is for Apple Silicon (docs/macos-fork.md)
 ALTERNATE_NAMES = ["Supreme Commander", "Supreme Commander Forged Alliance"]
 
 
@@ -60,7 +60,7 @@ def main():
     exe = os.path.join(build, "moho64ui")
     missing = next(((what, path) for path, what in (
         (game, "the game's folder"), (init, "the init file"), (exe, "moho64ui, built by ui/build_ui.py"),
-        (os.path.join(build, "libdxcompiler.dylib"), "libdxcompiler.dylib beside moho64ui (README, Linux and macOS)"))
+        (os.path.join(build, "libdxcompiler.dylib"), "libdxcompiler.dylib beside moho64ui (docs/macos-fork.md)"))
         if not os.path.exists(path)), None)
     if missing:
         sys.exit("macos_launcher.py: not found, {}: {}".format(*missing))
