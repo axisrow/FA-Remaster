@@ -160,6 +160,7 @@ struct Panels::Impl {
   bool closing = false;
   std::string theirs;  // the last step over the channel
   int theirsUndo = 0;  // how many steps of undo there were with it
+  int stepsSeen = 0;  // and the frame before
 
   // as the commands answered
   JsonValue layers;
@@ -362,11 +363,14 @@ struct Panels::Impl {
   }
   static std::string Sentence(std::string text) {  // (a command's words: begun with a capital, ended with a full stop)
     if (text.empty()) return text;
+    if (text.starts_with("a wire needs two places apart")) return "Its two ends are too near each other for a wire that thick.";
+    if (text.starts_with("that plate is too small or too narrow")) return "No lines fit there: it is too small or too narrow.";
     text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
     const char last = text.back();
     return last == '.' || last == '?' || last == '!' ? text : text + ".";
   }
   void Say(const std::string& text, bool bad = false) {
+    if (script.Running()) std::printf("takumi test: notice: %s\n", text.c_str());
     notice = text;
     noticeBad = bad;
     noticeLeft = bad ? 7.0f : 2.5f;
@@ -409,10 +413,22 @@ struct Panels::Impl {
       if (then) then();
     });
   }
+  bool UnitUnsaved() const { return PaintUnsaved() || PartsUnsaved(); }
+  bool UnsavedHere() const { return page == kPageTextures ? UnitUnsaved() : commands->Unsaved() || (page == kPageUnit && UnitUnsaved()); }
+  // On the two pages of a unit its paint and its parts both, whichever page they were made on.
   void SaveHere() {
-    if (page == kPageTextures) return SavePaint();
-    if (page != kPageUnit || !PartsUnsaved()) return Save();
-    SaveParts(commands->Unsaved() ? std::function<void()>([this] { Save(); }) : nullptr);
+    const bool unit = page == kPageUnit;
+    if ((!unit && page != kPageTextures) || !UnitUnsaved()) return Save();
+    const std::string shown = commands->UnitShown();
+    auto land = [this, unit] {
+      if (unit && commands->Unsaved()) Save();
+    };
+    auto parts = [this, unit, shown, land] {  // (the paint of another unit is saved with that one open)
+      if (!shown.empty() && commands->UnitShown() != shown) Run(unit ? "unit_show" : "paint_open", "{\"unit\":" + maptool::Quoted(shown) + "}");
+      SaveParts(land);
+    };
+    if (PaintUnsaved()) SavePaint(parts);
+    else SaveParts(land);
   }
   TryGame game;
   void TryIt(bool opponent) {
@@ -685,7 +701,9 @@ struct Panels::Impl {
         if (i) ImGui::SameLine(0, S(2));
         const ImVec2 at = ImGui::GetCursorScreenPos(), is(TextSize(pages[i], kText).x + S(32), S(32));
         const bool built = i <= kPageEffects || i >= kPageRocks, on = i == (Rocking() || rockOpening ? kPageRocks : page);
-        if (ImGui::InvisibleButton(pages[i], is) && built && !on && !map.empty()) {
+        const bool turned = ImGui::InvisibleButton(pages[i], is);
+        Known(pages[i]);
+        if (turned && built && !on && !map.empty()) {
           if (Rocking()) CloseRock();
           if (i == kPageRocks) ToRocks();
           else Turn(static_cast<Page>(i));
@@ -724,9 +742,9 @@ struct Panels::Impl {
       if (!tries) Tip(running ? "The game is running" : "Starts the game on this map, at this place");
       ImGui::SameLine(0, S(4));
     }
-    const bool unsaved = paints ? PaintUnsaved() : commands->Unsaved() || (page == kPageUnit && PartsUnsaved());
+    const bool unsaved = UnsavedHere(), elsewhere = !unsaved && (commands->Unsaved() || UnitUnsaved());
     if (Button("Save", {.primary = true, .enabled = unsaved, .width = 60})) SaveHere();
-    Tip(unsaved ? "There are changes that are not saved (Ctrl+S)" : "Everything is saved");
+    Tip(unsaved ? "There are changes that are not saved (Ctrl+S)" : !elsewhere ? "Everything is saved" : paints ? "The unit is saved. The map has changes that are not: Save on the Map page" : "The map is saved. A unit has changes that are not: Save on the Unit page");
     EndPanel();
   }
 
@@ -1847,10 +1865,11 @@ struct Panels::Impl {
       if (v["sheet"]["height"].NumberOr(0) > 0) sheetWide = static_cast<float>(v["sheet"]["width"].NumberOr(1) / v["sheet"]["height"].NumberOr(1));
     });
   }
-  // A unit a language model or a script opened: the window goes on with it, and its paint counts when the window closes.
+  // A unit a language model or a script opened: the window goes on with it, and its paint and its parts count when the window closes.
   void FollowUnit() {
     if (!commands->PaintOpen().empty()) painted.insert(commands->PaintOpen());
     const std::string shown = commands->UnitShown();
+    if (!shown.empty() && commands->PartsUnsaved(shown)) parted.insert(shown);
     if (shown == unitSeen) return;
     unitSeen = shown;
     if (shown.empty() || shown == unitAsked) return;
@@ -3012,14 +3031,26 @@ struct Panels::Impl {
   uint32_t genSet = 0;                                // the chosen set
   std::string genFor;                                 // the unit whose own faction gen started with
   bool GenUef() const { return gen.faction == "uef"; }
-  float GenGap() const { return PaintSize() * (GenUef() ? 0.003f : 0.004f); }  // (the renderer's own)
+  bool GenAeon() const { return gen.faction == "aeon"; }
+  bool GenSera() const { return gen.faction == "seraphim"; }
+  bool GenRound() const { return GenAeon() || GenSera(); }  // (their hulls are)
+  float GenAngle() const { return gen.faction == "cybran" ? 30.0f : 45.0f; }  // (the renderer's own, and the next two)
+  float GenBend() const { return GenRound() ? 45.0f : 20.0f; }
+  float GenLeast() const { return GenSera() ? 0.014f : 0.025f; }
+  float GenRaise() const { return GenGap() * (GenRound() ? 0.25f : 0.5f); }  // (the renderer's usual share, by faction)
+  float GenGap() const {
+    if (const float size = PaintSize(); GenSera()) return size * std::clamp(0.0075f * std::pow(2 / std::max(size, 0.1f), 0.45f), 0.003f, 0.0075f);
+    return PaintSize() * (GenAeon() ? 0.0035f : GenUef() ? 0.003f : 0.004f);
+  }
   // Another faction's: its own first values where the old one's were not changed (as the renderer does it for a set).
   void GenFaction(const char* faction) {
     if (gen.faction == faction) return;
-    const bool angle = std::fabs(gen.angle - (GenUef() ? 45 : 30)) < 1e-3f, gap = std::fabs(gen.gap - GenGap()) < GenGap() * 1e-2f;
+    const bool angle = std::fabs(gen.angle - GenAngle()) < 1e-3f, bend = std::fabs(genBend - GenBend()) < 1e-3f, gap = std::fabs(gen.gap - GenGap()) < GenGap() * 1e-2f, least = std::fabs(genLeast - GenLeast()) < 1e-4f;
     gen.faction = faction;
     if (gen.pattern != "border") gen.pattern = "full";
-    if (angle) gen.angle = GenUef() ? 45.0f : 30.0f;
+    if (angle) gen.angle = GenAngle();
+    if (bend) genBend = GenBend();
+    if (least) genLeast = GenLeast();
     if (gap) genSized = false;
   }
   std::vector<Vec3> genOnModel, genAt;                // the section's corners so far: on the model, in the world
@@ -3724,7 +3755,7 @@ struct Panels::Impl {
                             {"Marking", icon::kMark, "Click where it should sit, or drag for a row of them."},
                             {"Contour", icon::kContour, "Click along a plate; a double click ends it. Drag for a straight one."},
                             {"Plating", icon::kPlating, "Drag a box, or click round a shape."}};
-    Title(tools[paintTool].name, Metal() ? "A metal's fine look in one go. Your colours stay." : Seams() ? "Hair-thin seams and rivets on its flat plates. None runs across a line you drew." : Heat() ? "Drag from the nozzle to where the stain ends, or click along its way; a double click ends it." : Generates() ? "Cybran or UEF lines by that faction's own rules, to build on. Aeon and Seraphim come later." : RoundPlate() ? "Click on a flat plate of the unit." : Field() ? "Drag a rectangle, or click round a shape." : tools[paintTool].hint);
+    Title(tools[paintTool].name, Metal() ? "A metal's fine look in one go. Your colours stay." : Seams() ? "Hair-thin seams and rivets on its flat plates. None runs across a line you drew." : Heat() ? "Drag from the nozzle to where the stain ends, or click along its way; a double click ends it." : Generates() ? "Lines by a faction's own rules, to build on." : RoundPlate() ? "Click on a flat plate of the unit." : Field() ? "Drag a rectangle, or click round a shape." : tools[paintTool].hint);
     Heading("Detail");
     const float each = (Room() - S(16)) / 3;
     for (int i = 0; i < kPaintTools; ++i) {
@@ -3853,7 +3884,8 @@ struct Panels::Impl {
     if (set && !dragging && !commands->Busy() && !ImGui::IsAnyItemActive()) gen = set->rule, genBend = set->bend, genLeast = set->least, genMirror = set->mirror, genSized = true;
     if (const std::string open = commands->PaintOpen(); genFor != open) {
       genFor = open;
-      if (!set) GenFaction(open.size() > 1 && (open[1] == 'e' || open[1] == 'E') ? "uef" : "cybran");  // (UEL0201: the UEF's)
+      const char of = open.size() > 1 ? static_cast<char>(std::tolower(static_cast<unsigned char>(open[1]))) : ' ';
+      if (!set) GenFaction(of == 'e' ? "uef" : of == 'a' ? "aeon" : of == 's' && std::tolower(static_cast<unsigned char>(open[0])) == 'x' ? "seraphim" : "cybran");  // (UEL0201: the UEF's)
     }
     const std::string id = "\"set\":" + std::to_string(genSet);
     if (set) genWhere = set->whole ? kGenWhole : set->cell ? kGenCell : set->section.empty() ? kGenPlates : kGenSection;
@@ -3873,7 +3905,7 @@ struct Panels::Impl {
     // (by reference: the value is read after its slider has moved it, whichever argument the compiler takes first)
     auto slide = [&](const char* name, const float& value, Slid d) { take(name, Number(value), d); };
     if (genWhere == kGenWhole) {
-      const Slid d = Slider("Smallest plate", &genLeast, 0.005f, 0.2f, {.unit = "%", .as = 100, .digits = 1, .bySquare = true, .plain = 0.025f});
+      const Slid d = Slider("Smallest plate", &genLeast, 0.005f, 0.2f, {.unit = "%", .as = 100, .digits = 1, .bySquare = true, .plain = GenLeast()});
       Tip("Narrower plates get none. As a share of the unit's size");
       slide("least", genLeast, d);
     }
@@ -3882,20 +3914,31 @@ struct Panels::Impl {
       if (Button("Generate on the whole unit", {.width = -1}) && !commands->Busy()) Generate("\"whole\":true,\"least\":" + Number(genLeast));
     }
     Heading("The lines");
-    const char* factions[] = {"Cybran", "UEF"};
-    if (int faction = GenUef(); Choice("##genfaction", factions, 2, &faction)) GenFaction(faction ? "uef" : "cybran"), take("faction", maptool::Quoted(gen.faction), {true, true});
+    const char *factions[] = {"Cybran", "UEF", "Aeon", "Seraphim"}, *ids[] = {"cybran", "uef", "aeon", "seraphim"};
+    if (int faction = GenUef() ? 1 : GenAeon() ? 2 : GenSera() ? 3 : 0; Choice("##genfaction", factions, 4, &faction)) GenFaction(ids[faction]), take("faction", maptool::Quoted(gen.faction), {true, true});
     Tip("Whose kind of lines. It starts with the unit's own");
     Gap(8);
-    const bool uef = GenUef();
-    static constexpr const char *cybrans[] = {"full", "traces", "cuts", "border", "web"}, *uefs[] = {"full", "panels", "ribs", "border"};
-    const char *cybranNames[] = {"All", "Traces", "Cuts", "Border", "Web"}, *uefNames[] = {"All", "Panels", "Ribs", "Border"};
-    const char* const* patterns = uef ? uefs : cybrans;
-    const int count = uef ? 4 : 5;
+    const bool uef = GenUef(), aeon = GenAeon(), sera = GenSera(), cybran = !uef && !aeon && !sera;
+    struct Pattern {
+      const char *id, *name;
+    };
+    static constexpr Pattern cybrans[] = {{"full", "All"}, {"traces", "Traces"}, {"cuts", "Cuts"}, {"border", "Border"}, {"web", "Web"}},
+                             uefs[] = {{"full", "All"}, {"panels", "Panels"}, {"ribs", "Ribs"}, {"border", "Border"}},
+                             aeons[] = {{"full", "All"}, {"flow", "Flow"}, {"brackets", "Brackets"}, {"sweeps", "Sweeps"}, {"circuit", "Circuit"}, {"border", "Border"}},
+                             seras[] = {{"full", "All"}, {"rings", "Rings"}, {"ovals", "Ovals"}, {"veins", "Veins"}, {"border", "Border"}};
+    const Pattern* patterns = uef ? uefs : aeon ? aeons : sera ? seras : cybrans;
+    const int count = uef ? 4 : aeon ? 6 : 5;
+    const char* names[6] = {};
     int pattern = 0;
-    for (int i = 0; i < count; ++i)
-      if (gen.pattern == patterns[i]) pattern = i;
-    if (Choice(uef ? "##genpatternuef" : "##genpattern", uef ? uefNames : cybranNames, count, &pattern)) gen.pattern = patterns[pattern], take("pattern", maptool::Quoted(gen.pattern), {true, true});
-    Tip(uef ? "Panels: nothing in them. Ribs: more of them ribbed. Border: only the line inside the plate's edge" : "Traces run along the plate, cuts stand across it. Border: only the line inside its edge. Web: cells of five and six sides");
+    for (int i = 0; i < count; ++i) {
+      names[i] = patterns[i].name;
+      if (gen.pattern == patterns[i].id) pattern = i;
+    }
+    if (Choice(uef ? "##genpatternuef" : aeon ? "##genpatternaeon" : sera ? "##genpatternsera" : "##genpattern", names, count, &pattern)) gen.pattern = patterns[pattern].id, take("pattern", maptool::Quoted(gen.pattern), {true, true});
+    Tip(uef    ? "Panels: nothing in them. Ribs: more of them ribbed. Border: only the line inside the plate's edge"
+        : aeon ? "Flow: only the long lines along the sides. Sweeps: long curves. Circuit: a close maze, for dark floors. Border: only the line inside the plate's edge"
+        : sera ? "Rings: one inside the other. Ovals: pointed ones. Veins: only the lines that step and fork. Border: only the line inside the plate's edge"
+               : "Traces run along the plate, cuts stand across it. Border: only the line inside its edge. Web: cells of five and six sides");
     Gap(6);
     auto whole = [&](const char* label, const char* name, int* value, int high, int plain) {
       float shown = static_cast<float>(*value);
@@ -3904,11 +3947,11 @@ struct Panels::Impl {
       take(name, std::to_string(*value), d);
     };
     slide("density", gen.density, Slider("How many", &gen.density, 0, 1, {.unit = "%", .as = 100, .plain = 0.5f}));
-    if (uef ? gen.pattern != "border" : gen.pattern == "full" || gen.pattern == "traces") slide("angle", gen.angle, Slider("Steps at", &gen.angle, 10, 80, {.unit = "degrees", .digits = 0, .plain = uef ? 45.0f : 30.0f})), Tip("The angle a line steps sideways at");
-    if (!uef && (gen.pattern == "full" || gen.pattern == "cuts")) slide("cut", gen.cut, Slider("Cuts at", &gen.cut, 20, 90, {.unit = "degrees", .digits = 0, .plain = 60}));
+    if (cybran ? gen.pattern == "full" || gen.pattern == "traces" : sera ? gen.pattern == "full" || gen.pattern == "veins" : gen.pattern != "border") slide("angle", gen.angle, Slider("Steps at", &gen.angle, 10, 80, {.unit = "degrees", .digits = 0, .plain = GenAngle()})), Tip("The angle a line steps sideways at");
+    if (cybran && (gen.pattern == "full" || gen.pattern == "cuts")) slide("cut", gen.cut, Slider("Cuts at", &gen.cut, 20, 90, {.unit = "degrees", .digits = 0, .plain = 60}));
     whole("Border lines", "border", &gen.border, 2, 1);
     if (gen.border) slide("corners", gen.corners, Slider("Cut corners", &gen.corners, 0, 2, {.unit = "%", .as = 100, .plain = 1})), Tip("How much of the border's sharp corners is cut off");
-    if (gen.border) slide("open", gen.open, Slider("Borders left open", &gen.open, 0, 1, {.unit = "%", .as = 100, .plain = 0.5f})), Tip("How often a border is missing, open on a side or keeps its corners. 0: every plate alike");
+    if (gen.border) slide("open", gen.open, Slider("Borders left open", &gen.open, 0, 1, {.unit = "%", .as = 100, .plain = 0.5f})), Tip(aeon ? "How often a border is missing or open on a side. From the middle on no plate has one, as on most Aeon hulls. 0: every plate" : "How often a border is missing, open on a side or keeps its corners. 0: every plate alike");
     if (uef && gen.pattern == "full") {
       whole("Ribbed panels", "slots", &gen.slots, 4, 1);
       Tip("How many of a plate's panels get ribs");
@@ -3916,7 +3959,13 @@ struct Panels::Impl {
       Tip("Panels with a few broad slots, at most so many on a plate");
       whole("Vents", "grilles", &gen.grilles, 4, 1);
       Tip("Framed ones, at most so many on a plate");
-    } else if (gen.pattern == "full") {
+    } else if (aeon && gen.pattern == "full") {
+      whole("Short marks", "slots", &gen.slots, 4, 1);
+      Tip("Groups of two to four, at most so many on a plate");
+    } else if (sera && (gen.pattern == "full" || gen.pattern == "veins")) {
+      whole("Small rings", "slots", &gen.slots, 4, 1);
+      Tip("How many of the lines end in one");
+    } else if (cybran && gen.pattern == "full") {
       whole("Broad bands", "bands", &gen.bands, 6, 1);
       whole("Slot rows", "slots", &gen.slots, 4, 1);
       Tip("Rows of short bars, at most so many on a plate");
@@ -3926,7 +3975,7 @@ struct Panels::Impl {
     if (Row("##genmore", "More values", genMore ? "Hide" : "Show", false)) genMore = !genMore;
     if (genMore) {
       const float size = PaintSize();
-      if (!set && !genSized) gen.gap = GenGap(), gen.raise = gen.gap * 0.5f;
+      if (!set && !genSized) gen.gap = GenGap(), gen.raise = GenRaise();
       const SliderLook cm{.unit = "cm", .as = 100, .digits = 1, .bySquare = true};
       auto look = [cm](float plain) {
         SliderLook l = cm;
@@ -3935,10 +3984,10 @@ struct Panels::Impl {
       };
       slide("inset", gen.inset, Slider("From the edge", &gen.inset, 0, size * 0.04f, look(0)));
       Tip("How far the border lies inside the plate's edge. 0: by the plate's width");
-      const Slid gap = Slider("Gap", &gen.gap, size * 0.0008f, size * 0.03f, look(GenGap())), raise = Slider("Raised", &gen.raise, 0, size * 0.02f, look(GenGap() * 0.5f));
+      const Slid gap = Slider("Gap", &gen.gap, size * 0.0008f, size * 0.03f, look(GenGap())), raise = Slider("Raised", &gen.raise, 0, size * 0.02f, look(GenRaise()));
       genSized = genSized || gap.changed || raise.changed;
       slide("gap", gen.gap, gap), slide("raise", gen.raise, raise);
-      slide("bend", genBend, Slider("One plate up to", &genBend, 1, 60, {.unit = "degrees", .digits = 0, .plain = 20}));
+      slide("bend", genBend, Slider("One plate up to", &genBend, 1, 60, {.unit = "degrees", .digits = 0, .plain = GenBend()}));
       Tip("Surfaces that turn no more than this count as one plate");
     }
     Gap(6);
@@ -4054,6 +4103,7 @@ struct Panels::Impl {
     for (size_t i = 0; i < places.size(); ++i) {
       if (!seen[i]) continue;
       const bool lit = static_cast<int>(i) == (dotDrag >= 0 ? dotDrag : near);
+      KnownAt("dot", i + 1, at[i]);
       list->AddCircleFilled(at[i], S(lit ? 6.0f : 4.5f), IM_COL32(16, 22, 30, 200));
       list->AddCircleFilled(at[i], S(lit ? 4.5f : 3.0f), lit ? look.theme->accent : IM_COL32_WHITE);
     }
@@ -4132,6 +4182,7 @@ struct Panels::Impl {
     auto row = [&](const char* id, const std::string& name, const std::string& small, bool on, bool eye, const maptool::UnitStroke* s) {
       const ImVec2 at = ImGui::GetCursorScreenPos(), is(ImGui::GetContentRegionAvail().x - (eye ? S(34) : 0), S(46));
       const bool pressed = ImGui::InvisibleButton(id, is);
+      Known(id);
       ImDrawList* list = ImGui::GetWindowDrawList();
       if (on || (eye && ImGui::IsItemHovered())) list->AddRectFilled(at, ImVec2(at.x + is.x, at.y + is.y), on ? look.theme->soft : Ink(0.05f), S(kRoundInside));
       LayerIcon(ImVec2(at.x + S(7), at.y + S(7)), S(32), s);
@@ -4504,6 +4555,7 @@ struct Panels::Impl {
       ++n;
       const ImVec2 at = ImGui::GetCursorScreenPos(), end(at.x + each, at.y + each);
       if (ImGui::InvisibleButton(p.name.c_str(), ImVec2(each, each))) *chosen = p.name, clicked = true;
+      Known(p.title.c_str());
       const bool over = ImGui::IsItemHovered();
       Tip(p.title);
       ImDrawList* list = ImGui::GetWindowDrawList();
@@ -4868,6 +4920,7 @@ struct Panels::Impl {
     float sum = 0, most = 0.1f;
     for (const maptool::BarrelSection& s : all) sum += std::sqrt(std::max(s.length, 0.05f)), most = std::max({most, s.thick, s.thickEnd});
     ImGui::InvisibleButton("##sections", ImVec2(wide, high));
+    Known("##sections");
     const bool held = ImGui::IsItemActive(), over = ImGui::IsItemHovered();
     const float mouse = ImGui::GetIO().MousePos.x;
     ImDrawList* list = ImGui::GetWindowDrawList();
@@ -4882,6 +4935,7 @@ struct Panels::Impl {
       const float a = std::max(s.thick / most, 0.12f) * (high / 2 - S(8)), b = std::max(end / most, 0.12f) * (high / 2 - S(8));
       const ImU32 fill = s.shape == "light" ? look.theme->accent : Ink(i == under && over ? 0.4f : 0.25f);
       list->AddQuadFilled(ImVec2(x, middle - a), ImVec2(x + w, middle - b), ImVec2(x + w, middle + b), ImVec2(x, middle + a), fill);
+      KnownAt("section", static_cast<size_t>(i) + 1, ImVec2(x + w / 2, middle));
       if (i == section) list->AddRect(ImVec2(x - S(2), at.y + S(3)), ImVec2(x + w + S(2), at.y + high - S(3)), look.theme->accent, S(4), S(2));
       x += w + gap;
     }
@@ -5125,6 +5179,7 @@ struct Panels::Impl {
     float sum = 0, most = 0.1f;
     for (const maptool::ThrusterSection& s : all) sum += std::sqrt(std::max(s.length, 0.05f)), most = std::max({most, s.wide, endOf(s)});
     ImGui::InvisibleButton("##enginesections", ImVec2(wide, high));
+    Known("##enginesections");
     const bool over = ImGui::IsItemHovered();
     const float mouse = ImGui::GetIO().MousePos.x;
     ImDrawList* list = ImGui::GetWindowDrawList();
@@ -5139,6 +5194,7 @@ struct Panels::Impl {
       const float a = std::max(s.wide / most, 0.12f) * (high / 2 - S(8)), b = std::max(endOf(s) / most, 0.12f) * (high / 2 - S(8));
       const ImU32 fill = s.shape == "light" ? look.theme->accent : Ink(i == under && over ? 0.4f : 0.25f);
       list->AddQuadFilled(ImVec2(x, middle - a), ImVec2(x + w, middle - b), ImVec2(x + w, middle + b), ImVec2(x, middle + a), fill);
+      KnownAt("section", static_cast<size_t>(i) + 1, ImVec2(x + w / 2, middle));
       if (i == engineSection) list->AddRect(ImVec2(x - S(2), at.y + S(3)), ImVec2(x + w + S(2), at.y + high - S(3)), look.theme->accent, S(4), S(2));
       x += w + gap;
     }
@@ -5434,6 +5490,7 @@ struct Panels::Impl {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const float wide = Room(), tall = S(150), edge = S(12);
     ImGui::InvisibleButton("##wingoutline", ImVec2(wide, tall));
+    Known("##wingoutline");
     const bool hovered = ImGui::IsItemHovered(), pressed = ImGui::IsItemActivated(), held = ImGui::IsItemActive();
     ImDrawList* list = ImGui::GetWindowDrawList();
     list->AddRectFilled(at, ImVec2(at.x + wide, at.y + tall), Ink(0.05f), S(kRoundInside));
@@ -5462,6 +5519,7 @@ struct Panels::Impl {
       for (int e = 0; e < 2; ++e) {
         const ImVec2 dot = place(shown[i].at, shown[i].lead + (e ? shown[i].chord : 0));
         const bool on = lit == static_cast<int>(i) * 2 + e;
+        KnownAt(e ? "trailing" : "leading", i + 1, dot);
         list->AddCircleFilled(dot, S(on ? 5 : 3.5f), on ? look.theme->accent : IM_COL32_WHITE);
       }
     const float u = std::clamp((mouse.x - left) / std::max(span * each, 1e-4f), 0.0f, 1.0f), back = low + (mouse.y - top) / std::max(chord * each, 1e-4f);
@@ -5892,8 +5950,8 @@ struct Panels::Impl {
       if (Choice("##form", forms, 3, &form)) word("form", words[form]);
       Tip("Open: two cheeks with the guns between them, for guns that tilt up far");
       Gap(10);
-      auto size = [&](const char* label, const char* name, float* v, float plain) {  // (beside the old one)
-        if (plain <= 0) plain = std::max(*v, 0.01f);
+      auto size = [&](const char* label, const char* name, float* v, float plain) {  // (beside the old one, or as it was when chosen)
+        if (plain <= 0) plain = SizeBefore(p.id, name, *v);
         float by = *v / plain;
         const Slid one = Slider(label, &by, 0.2f, 4, {.unit = "%", .as = 100, .bySquare = true, .plain = 1});
         if (one.changed) *v = by * plain;
@@ -6189,6 +6247,14 @@ struct Panels::Impl {
     const std::string& fits = kind == kTread ? treadFits : wheelFits;
     if ((kind == kTread || kind == kWheel) && treadsOf == partsOf && kit.Piece(fits)) partPiece = fits;
   }
+  // A part with no old one to measure by: its size when it was chosen is 100 %. (Not its size now: a drag would multiply itself.)
+  std::string sizedOn;
+  uint32_t sizedPart = 0;
+  std::map<std::string, float> sizedBy;
+  float SizeBefore(uint32_t id, const char* name, float now) {
+    if (sizedPart != id || sizedOn != partsOf) sizedPart = id, sizedOn = partsOf, sizedBy.clear();
+    return sizedBy.try_emplace(name, std::max(now, 0.01f)).first->second;
+  }
   const OldRunner* RunnerOf(const maptool::UnitPart& p) const {
     for (const OldRunner& o : p.tread.length > 0 ? oldTreads : oldWheels)
       if (!p.points.empty() && Length(o.at - p.points[0].at) < 0.01f * std::max(1.0f, Length(o.at))) return &o;
@@ -6256,6 +6322,7 @@ struct Panels::Impl {
       }
       const ImVec2 at = ImGui::GetCursorScreenPos(), end(at.x + each, at.y + each);
       if (ImGui::InvisibleButton(word, ImVec2(each, each)) && *pattern != word) *pattern = word, clicked = true;
+      Known(word);
       const bool over = ImGui::IsItemHovered();
       Tip(title);
       ImDrawList* list = ImGui::GetWindowDrawList();
@@ -6338,8 +6405,8 @@ struct Panels::Impl {
       for (const auto& t : maptool::kWheelValues)
         if (!tread && !std::strcmp(t.name, name)) show(&(w.*t.value), t.low, t.high, piece.wheel.*t.value);
     };
-    auto size = [&](const char* label, const char* name, float* v, float plain) {  // (beside the old one)
-      if (plain <= 0) plain = std::max(*v, 0.01f);
+    auto size = [&](const char* label, const char* name, float* v, float plain) {  // (beside the old one, or as it was when chosen)
+      if (plain <= 0) plain = SizeBefore(p.id, name, *v);
       float by = *v / plain;
       const Slid now = Slider(label, &by, 0.2f, 4, {.unit = "%", .as = 100, .bySquare = true, .plain = 1});
       if (now.changed) *v = by * plain;
@@ -6509,6 +6576,7 @@ struct Panels::Impl {
       if (!grip.empty() ? grips[i].name == grip : free && std::hypot(m.x - at[i].x, m.y - at[i].y) < closest) closest = std::hypot(m.x - at[i].x, m.y - at[i].y), nearest = i;
     }
     for (size_t i = 0; i < grips.size(); ++i) {
+      KnownAt(grips[i].name.c_str(), i + 1, at[i]);
       list->AddCircleFilled(at[i], S(i == nearest ? 7.0f : 4.5f), look.theme->accent);
       list->AddCircle(at[i], S(i == nearest ? 7.0f : 4.5f), IM_COL32_WHITE, 0, S(1.6f));
     }
@@ -6859,6 +6927,7 @@ struct Panels::Impl {
       }
       for (int i = 0; i < static_cast<int>(dots.size()); ++i) {
         const float big = S(i == (partPoint >= 0 ? partPoint : nearest) ? 7.0f : 5.0f);
+        KnownAt("dot", static_cast<size_t>(i) + 1, dots[static_cast<size_t>(i)]);
         list->AddCircleFilled(dots[static_cast<size_t>(i)], big, look.theme->accent);
         list->AddCircle(dots[static_cast<size_t>(i)], big, IM_COL32_WHITE, 0, S(1.8f));
       }
@@ -7025,6 +7094,9 @@ struct Panels::Impl {
       if (last.command == "protect_set" && !asked) keepStale = true;
       if (!unit) overviewWait = std::min(overviewWait, 0.8f);
       if (last.by == "channel") {
+        if (rocking && (last.command == "undo" || last.command == "redo" || last.command == "rock_set" || last.command == "rock_open"))  // (its panel shows what it is now)
+          rockNew = rockEnds = rockWhole = rockKept = false, SetRock("", false);
+        if (last.command == "rock_close") rocking = rockNew = rockWhole = false;
         theirs.clear();
         if (last.command == "sculpt") theirs = "Claude shaped the land";
         else if (last.command == "paint") theirs = "Claude painted the ground";
@@ -7033,11 +7105,13 @@ struct Panels::Impl {
         else if (last.command == "planet_set") theirs = "Claude changed the light";
         else if (last.command.rfind("stand_", 0) == 0) theirs = "Claude placed units or buildings";
         else if (last.command.rfind("point_", 0) == 0) theirs = "Claude changed the markers";
-        else if (unit) theirs = "Claude painted on the unit";
+        else if (commands->UndoSteps() != stepsSeen && (last.command.rfind("paint_", 0) == 0 || last.command.rfind("lines_", 0) == 0)) theirs = "Claude painted on the unit";  // (not one that only shows or saves)
+        else if (commands->UndoSteps() != stepsSeen && last.command.rfind("part_", 0) == 0) theirs = "Claude changed the unit's parts";
         theirsUndo = commands->UndoSteps();
       }
     }
-    if (!theirs.empty() && commands->UndoSteps() != theirsUndo) theirs.clear();  // (another step since: the plain undo is that one's)
+    stepsSeen = commands->UndoSteps();
+    if (!theirs.empty() && stepsSeen != theirsUndo) theirs.clear();  // (another step since: the plain undo is that one's)
     if (theirs.empty() || map.empty()) return;
     BeginPanel("##theirs", ImVec2(Window().x - S(kEdge), Window().y - S(kEdge)), kSideWidth, 58, 0, ImVec2(1, 1));
     const ImVec2 at = ImGui::GetWindowPos();
@@ -7082,7 +7156,13 @@ struct Panels::Impl {
     BeginPanel("##ask", ImVec2(Window().x / 2, Window().y / 2), 372, 0, 22, ImVec2(0.5f, 0.5f));
     ImGui::PushTextWrapPos(0);
     const bool land = commands->Unsaved(), unit = ask == kAskClose && (PaintUnsaved() || PartsUnsaved());
-    Title((land && unit ? "Save your changes to the map and the unit?" : unit ? "Save what you made on the unit?" : "Save your changes to " + NameOf(map) + "?").c_str(), unit && !land ? "It is lost if you don't." : "They are lost if you don't.");
+    std::set<std::string> units;
+    for (const std::string& u : painted)
+      if (commands->PaintUnsaved(u)) units.insert(u);
+    for (const std::string& u : parted)
+      if (commands->PartsUnsaved(u)) units.insert(u);
+    const std::string which = units.size() > 1 ? std::to_string(units.size()) + " units" : "the unit";
+    Title((land && unit ? "Save your changes to the map and " + which + "?" : unit ? "Save what you made on " + which + "?" : "Save your changes to " + NameOf(map) + "?").c_str(), unit && !land ? "It is lost if you don't." : "They are lost if you don't.");
     ImGui::PopTextWrapPos();
     Gap(20);
     const Ask what = ask;
@@ -7332,7 +7412,7 @@ struct Panels::Impl {
       const bool z = ImGui::IsKeyPressed(ImGuiKey_Z), redo = ImGui::IsKeyPressed(ImGuiKey_Y) || (z && io.KeyShift);
       if (z && !io.KeyShift && CanUndo()) Undo();
       if (redo && CanRedo()) Redo();
-      if (ImGui::IsKeyPressed(ImGuiKey_S, false) && (page == kPageTextures ? PaintUnsaved() : commands->Unsaved() || (page == kPageUnit && PartsUnsaved()))) SaveHere();
+      if (ImGui::IsKeyPressed(ImGuiKey_S, false) && UnsavedHere()) SaveHere();
     }
     if (page == kPageSound) {
       if (!io.KeyCtrl) sound->Keys();

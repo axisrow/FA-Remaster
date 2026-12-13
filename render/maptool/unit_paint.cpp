@@ -392,6 +392,33 @@ bool NearestOn(const render::UnitSurface& s, Vec3 place, int bone, PaintPoint* p
   return best < 1e30f;
 }
 
+std::vector<PaintStray> StraysOf(const render::UnitSurface& surface, const std::vector<PaintPoint>& path, float least) {
+  struct Run {
+    size_t first, last;
+    float level, length;
+  };
+  std::vector<PaintStray> out;
+  std::vector<Run> runs = {{0, 0, 0, 0}};
+  for (size_t i = 1; i < path.size(); ++i) {
+    const PaintPoint &a = path[i - 1], &b = path[i];
+    const Vec3 way = b.at - a.at;
+    float over = 0;
+    if (b.starts) {
+      out.push_back({a.at, b.at, 0, b.bone});
+    } else if (std::max(std::fabs(Dot(way, a.normal)), std::fabs(Dot(way, b.normal))) > least * 0.5f) {
+      // (round an edge, out or in, it leaves the one face forward and comes to the other from behind: only a step has both the same way)
+      const float from = Dot(way, FlatNormalAt(surface, a)), to = Dot(way, FlatNormalAt(surface, b));
+      if (from * to > 0 && std::min(std::fabs(from), std::fabs(to)) > least) over = (from + to) / 2;
+    }
+    if (over != 0) runs.push_back({i, i, runs.back().level + over, 0});
+    else runs.back().last = i, runs.back().length += b.starts ? 0 : Length(way);
+  }
+  const float level = std::max_element(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.length < b.length; })->level;
+  for (const Run& r : runs)
+    if (std::fabs(r.level - level) > least) out.push_back({path[r.first].at, path[r.last].at, r.level - level, path[r.first].bone});
+  return out;
+}
+
 std::vector<PaintPoint> Simpler(const std::vector<PaintPoint>& points, float least) {
   std::vector<PaintPoint> out;
   for (const std::vector<PaintPoint>& run : Runs(points)) {
@@ -707,6 +734,7 @@ PaintSheet::PaintSheet(std::shared_ptr<const render::UnitSurface> surface, int w
     : surface_(std::move(surface)), width_(width), height_(height), second_(second) {
   while (tile_ > 1 && (width_ % tile_ || height_ % tile_)) tile_ /= 2;
   across_ = width_ / tile_;
+  kept_.resize(static_cast<size_t>(across_) * static_cast<size_t>(height_ / tile_));
   const size_t count = static_cast<size_t>(width_) * static_cast<size_t>(height_);
   for (int k = 0; k < Inks; ++k)
     if (inks >> k & 1) {
@@ -790,7 +818,7 @@ PaintSheet::PaintSheet(std::shared_ptr<const render::UnitSurface> surface, int w
 
 std::shared_ptr<const PaintSheet::Made> PaintSheet::Make(const UnitStroke& whole, const render::Model& model) const {
   const auto made = std::make_shared<Made>();
-  made->of = made->from = whole, made->scale = model.scale;
+  made->of = made->from = whole, made->scale = model.scale, made->number = ++numbers_;
   const float scale = 1 / std::max(model.scale, 1e-6f);
   made->of.size *= scale, made->of.height *= scale, made->slack = BundleSlack(whole) * scale;
   made->of.raise[0] *= scale, made->of.raise[1] *= scale, made->of.gap *= scale, made->of.smallest *= scale, made->of.largest *= scale;
@@ -1352,11 +1380,68 @@ std::map<int, SeamMarks> PaintSheet::MarksOn(const Made& seams, const std::vecto
   return out;
 }
 
+// What a stroke leaves in a tile, whatever lies under or over it.
+void PaintSheet::Work(const Made& made, uint32_t tile, std::vector<Drop>* scratch, std::vector<Laid>* laid) const {
+  const size_t count = static_cast<size_t>(tile_) * static_cast<size_t>(tile_);
+  std::vector<Drop>& drops = *scratch;
+  drops.assign(count, Drop());
+  for (auto e = std::lower_bound(made.entries.begin(), made.entries.end(), tile, [](const Entry& a, uint32_t t) { return a.tile < t; }); e != made.entries.end() && e->tile == tile; ++e) {
+    const Triangle& t = triangles_[e->triangle];
+    const render::UnitSurface& s = *surface_;
+    const Side& side = made.sides[e->side];
+    const float far2 = Far2(made, side, t.texel);
+    auto off = [&](Vec3 p) {
+      for (uint32_t k = e->first; k < e->first + e->count; ++k) {
+        const Prim& prim = side.prims[made.prims[k]];
+        const Vec3 along = prim.b - prim.a, v = p - (prim.a + along * std::clamp(Dot(p - prim.a, along) / std::max(Dot(along, along), 1e-20f), 0.0f, 1.0f));
+        if (Dot(v, v) <= far2) return false;
+      }
+      return true;
+    };
+    Each(*e, [&](size_t at, float a, float b, float c) {
+        auto mix = [&](const std::vector<Vec3>& of) { return of[t.corner[0]] * a + of[t.corner[1]] * b + of[t.corner[2]] * c; };
+        // the mean of four places in the pixel: a slanted edge does not step
+        const Vec3 middle = mix(s.points);
+        if (far2 < 1e29f && off(middle)) return;
+        const Vec3 n = Normalize(mix(s.normals));
+        const Vec3 ab = s.points[t.corner[1]] - s.points[t.corner[0]], ac = s.points[t.corner[2]] - s.points[t.corner[0]];
+        const Vec3 du = (ab * (t.v[2] - t.v[0]) - ac * (t.v[1] - t.v[0])) * t.inverse, dv = (ac * (t.u[1] - t.u[0]) - ab * (t.u[2] - t.u[0])) * t.inverse;
+        static const float kIn[4][2] = {{-0.125f, -0.375f}, {0.375f, -0.125f}, {0.125f, 0.375f}, {-0.375f, 0.125f}};
+        Drop mean;
+        if (Drop d; !made.of.Area() && !DropAt(made, *e, middle, n, t.texel, far2, &d)) return;  // (off it)
+        mean.weight = 0;
+        for (const auto& in : kIn) {
+          Drop d;
+          if (!DropAt(made, *e, middle + du * in[0] + dv * in[1], n, t.texel, far2, &d)) continue;
+          for (int k = 0; k < 3; ++k) mean.color[k] += d.color[k] * d.cover;
+          mean.cover += d.cover, mean.slope = mean.slope + d.slope * 0.25f, mean.height += d.height * 0.25f, mean.flat += d.flat * 0.25f;
+          mean.material += d.material * 0.25f, mean.army += d.army * 0.25f, mean.weight += d.weight * 0.25f;
+        }
+        if (mean.weight <= 0 || mean.weight <= drops[at].weight) return;
+        for (float& k : mean.color) k = mean.cover > 0 ? k / mean.cover : 0;
+        mean.cover *= 0.25f;
+        drops[at] = mean;
+        drops[at].slope = {-Dot(mean.slope, Normalize(mix(s.tangents))), -Dot(mean.slope, Normalize(mix(s.binormals))), 0};  // (from here along the texture's u and v)
+    });
+  }
+  laid->clear();
+  laid->reserve(static_cast<size_t>(std::count_if(drops.begin(), drops.end(), [](const Drop& d) { return d.weight > 0; })));
+  for (size_t i = 0; i < count; ++i)
+    if (const Drop& d = drops[i]; d.weight > 0) laid->push_back({static_cast<uint32_t>(i), d.cover, {d.color[0], d.color[1], d.color[2]}, d.slope.x, d.slope.y, d.height, d.flat, d.material, d.army});
+}
+
 void PaintSheet::PaintTile(uint32_t tile, const std::vector<std::pair<const Made*, float>>& strokes) {
   const size_t count = static_cast<size_t>(tile_) * static_cast<size_t>(tile_);
   std::vector<Pixel> pixels(count);
-  std::vector<Drop> drops(count);
-  std::vector<std::pair<float, float>> leans(count);  // a drop's slope along the texture's u and v
+  std::vector<Drop> scratch;
+  std::vector<Laid> once;
+  // [kept] Worked out again and again, a stroke drawn or dragged over many others would wait for all of them at each step. From the second time a
+  // tile is painted on (a unit only opened and looked at keeps nothing) each stroke's part of it is kept, for as long as the stroke is as it is.
+  Kept& kept = kept_[tile];
+  const bool keep = kept.painted++ > 0;
+  kept.when = round_;
+  std::map<uint64_t, std::vector<Laid>> had;
+  had.swap(kept.strokes);
   std::vector<float> worn(count, 0.0f);  // the wear brushes' first, wherever they are: more (up to 1) or less (down to -1) of the finish's wear
   for (int pass = 0; pass < 2; ++pass)
   for (const auto& [made, strength] : strokes) {
@@ -1371,61 +1456,26 @@ void PaintSheet::PaintTile(uint32_t tile, const std::vector<std::pair<const Made
       LaySeams(*made, tile, strength, &pixels);
       continue;
     }
-    std::fill(drops.begin(), drops.end(), Drop());
-    for (; e != made->entries.end() && e->tile == tile; ++e) {
-      const Triangle& t = triangles_[e->triangle];
-      const render::UnitSurface& s = *surface_;
-      const Side& side = made->sides[e->side];
-      const float far2 = Far2(*made, side, t.texel);
-      auto off = [&](Vec3 p) {
-        for (uint32_t k = e->first; k < e->first + e->count; ++k) {
-          const Prim& prim = side.prims[made->prims[k]];
-          const Vec3 along = prim.b - prim.a, v = p - (prim.a + along * std::clamp(Dot(p - prim.a, along) / std::max(Dot(along, along), 1e-20f), 0.0f, 1.0f));
-          if (Dot(v, v) <= far2) return false;
-        }
-        return true;
-      };
-      Each(*e, [&](size_t at, float a, float b, float c) {
-          auto mix = [&](const std::vector<Vec3>& of) { return of[t.corner[0]] * a + of[t.corner[1]] * b + of[t.corner[2]] * c; };
-          // the mean of four places in the pixel: a slanted edge does not step
-          const Vec3 middle = mix(s.points);
-          if (far2 < 1e29f && off(middle)) return;
-          const Vec3 n = Normalize(mix(s.normals));
-          const Vec3 ab = s.points[t.corner[1]] - s.points[t.corner[0]], ac = s.points[t.corner[2]] - s.points[t.corner[0]];
-          const Vec3 du = (ab * (t.v[2] - t.v[0]) - ac * (t.v[1] - t.v[0])) * t.inverse, dv = (ac * (t.u[1] - t.u[0]) - ab * (t.u[2] - t.u[0])) * t.inverse;
-          static const float kIn[4][2] = {{-0.125f, -0.375f}, {0.375f, -0.125f}, {0.125f, 0.375f}, {-0.375f, 0.125f}};
-          Drop mean;
-          if (Drop d; !made->of.Area() && !DropAt(*made, *e, middle, n, t.texel, far2, &d)) return;  // (off it)
-          mean.weight = 0;
-          for (const auto& in : kIn) {
-            Drop d;
-            if (!DropAt(*made, *e, middle + du * in[0] + dv * in[1], n, t.texel, far2, &d)) continue;
-            for (int k = 0; k < 3; ++k) mean.color[k] += d.color[k] * d.cover;
-            mean.cover += d.cover, mean.slope = mean.slope + d.slope * 0.25f, mean.height += d.height * 0.25f, mean.flat += d.flat * 0.25f;
-            mean.material += d.material * 0.25f, mean.army += d.army * 0.25f, mean.weight += d.weight * 0.25f;
-          }
-          if (mean.weight <= 0 || mean.weight <= drops[at].weight) return;
-          for (float& k : mean.color) k = mean.cover > 0 ? k / mean.cover : 0;
-          mean.cover *= 0.25f;
-          drops[at] = mean;
-          leans[at] = {-Dot(drops[at].slope, Normalize(mix(s.tangents))), -Dot(drops[at].slope, Normalize(mix(s.binormals)))};
-      });
+    std::vector<Laid>* laid = &once;
+    if (keep) {
+      laid = &kept.strokes[made->number];
+      if (const auto was = had.find(made->number); was != had.end()) laid->swap(was->second);
+      else Work(*made, tile, &scratch, laid);
+    } else {
+      Work(*made, tile, &scratch, laid);
     }
     const UnitStroke& of = made->of;
     if (pass == 0) {
-      for (size_t i = 0; i < count; ++i)
-        if (drops[i].weight > 0) worn[i] = std::clamp(worn[i] + of.amount * drops[i].material * strength * of.strength, -1.0f, 1.0f);
+      for (const Laid& d : *laid) worn[d.at] = std::clamp(worn[d.at] + of.amount * d.material * strength * of.strength, -1.0f, 1.0f);
       continue;
     }
-    for (size_t i = 0; i < count; ++i) {
-      const Drop& d = drops[i];
-      if (d.weight < 0) continue;
-      Pixel& p = pixels[i];
+    for (const Laid& d : *laid) {
+      Pixel& p = pixels[d.at];
       const float part = strength * of.strength, cover = d.cover * part, flat = d.flat * part;
       for (int c = 0; c < 4; ++c) p.color[c] = p.color[c] * (1 - cover) + (c < 3 ? d.color[c] : 1.0f) * cover;
       for (float& t : p.tint) t = t * (1 - cover) + cover;
-      p.slope[0] = p.slope[0] * (1 - flat) + leans[i].first * part;
-      p.slope[1] = p.slope[1] * (1 - flat) + leans[i].second * part;
+      p.slope[0] = p.slope[0] * (1 - flat) + d.leanU * part;
+      p.slope[1] = p.slope[1] * (1 - flat) + d.leanV * part;
       p.height = p.height * (1 - flat) + d.height * part;
       p.flat = p.flat * (1 - flat) + flat;
       if (of.roughness >= 0 || of.metal >= 0) {
@@ -1442,6 +1492,8 @@ void PaintSheet::PaintTile(uint32_t tile, const std::vector<std::pair<const Made
       }
     }
   }
+  kept.bytes = 0;
+  for (const auto& [number, laid] : kept.strokes) kept.bytes += laid.capacity() * sizeof(Laid) + 64;
   auto byte = [](float v) { return static_cast<uint8_t>(std::clamp(v * 255 + 0.5f, 0.0f, 255.0f)); };
   auto about = [](float v) { return static_cast<uint8_t>(std::clamp(128 + v * 127 + (v < 0 ? -0.5f : 0.5f), 1.0f, 255.0f)); };
   const size_t x0 = tile % static_cast<uint32_t>(across_) * static_cast<size_t>(tile_), y0 = tile / static_cast<uint32_t>(across_) * static_cast<size_t>(tile_);
@@ -1467,6 +1519,23 @@ void PaintSheet::PaintTile(uint32_t tile, const std::vector<std::pair<const Made
       const uint8_t v[4] = {byte(p.rough * one), byte(p.metal * one), about(2 * p.army - p.armyCover), byte(p.material)};
       std::memcpy(&pictures_[Material][to], v, 4);
     }
+  }
+}
+
+// Past so much of it what was painted longest ago is let go, down to three quarters.
+void PaintSheet::LetKeptGo() {
+  constexpr size_t kMost = size_t{256} << 20;
+  size_t bytes = 0;
+  for (const Kept& k : kept_) bytes += k.bytes;
+  if (bytes <= kMost) return;
+  std::vector<Kept*> old;
+  for (Kept& k : kept_)
+    if (k.bytes) old.push_back(&k);
+  std::sort(old.begin(), old.end(), [](const Kept* a, const Kept* b) { return a->when < b->when; });
+  for (Kept* k : old) {
+    if (bytes <= kMost / 4 * 3) break;
+    bytes -= k->bytes;
+    k->strokes.clear(), k->bytes = 0;
   }
 }
 
@@ -1559,7 +1628,9 @@ std::vector<PaintSheet::Rect> PaintSheet::Paint(const UnitPaint& paint, const re
   std::vector<std::pair<const Made*, float>> strokes;
   for (const auto& [m, f] : now_) strokes.emplace_back(m.get(), f);
   const std::vector<uint32_t> tiles(dirty.begin(), dirty.end());
+  ++round_;
   render::Jobs::Shared().Run(static_cast<int>(tiles.size()), [&](int i) { PaintTile(tiles[static_cast<size_t>(i)], strokes); });
+  LetKeptGo();
   const int down = height_ / tile_;
   for (const uint32_t t : tiles)
     for (int k = 0; k < 9; ++k) {
@@ -1578,6 +1649,35 @@ std::vector<PaintSheet::Rect> PaintSheet::Paint(const UnitPaint& paint, const re
 }
 
 namespace {
+
+// [lines] The unit's own texture without its old painted lines, as both shaders below read it.
+#define MOHO_OWN_PAINT \
+  R"hlsl(// [lines] The unit's own texture, its old painted lines wiped: a pixel of them takes the mean of the plain plate round it (nearer, more).
+float2 Gone(int2 at, int2 own2, int2 mask2) {  // (y: its side of the army's colour)
+  return wiped.Load(int3(clamp(at * mask2 / own2, 0, mask2 - 1), 0)).rg;
+}
+float4 Own(int2 at) {
+  float4 b = own.Load(int3(at, 0));
+  if (wipe.x <= 0) return b;
+  int2 own2, mask2;
+  own.GetDimensions(own2.x, own2.y);
+  wiped.GetDimensions(mask2.x, mask2.y);
+  float2 gone = Gone(at, own2, mask2);
+  if (gone.x <= 0) return b;
+  int reach = clamp((int)ceil((wipe.y + 2) * own2.x / mask2.x), 1, 8);
+  float4 sum = 0;
+  float weight = 0;
+  for (int y = -reach; y <= reach; ++y)
+    for (int x = -reach; x <= reach; ++x) {
+      int2 to = at + int2(x, y);
+      if ((!x && !y) || any(to < 0) || any(to >= own2)) continue;
+      float2 there = Gone(to, own2, mask2);
+      float w = (1 - there.x) * (abs(there.y - gone.y) < 0.5 ? 1 : 0.002) / (x * x + y * y);
+      sum += own.Load(int3(to, 0)) * w, weight += w;
+    }
+  return weight > 0 ? lerp(b, sum / weight, saturate(gone.x * wipe.x)) : b;
+}
+)hlsl"
 
 const char kLay[] = R"hlsl(
 cbuffer LayConstants : register(b1) {
@@ -1611,31 +1711,8 @@ float3 Unlifted(float3 color, int2 at) {
   if (game.x < 1.5) return color / (0.85 + 0.6 * saturate(g.r * 2));
   return color / (2.2 + 0.9 * saturate(g.r + max(g.g - 0.1, 0) * 0.9 - g.a * 2));
 }
-// [lines] The unit's own texture, its old painted lines wiped: a pixel of them takes the mean of the plain plate round it (nearer, more).
-float2 Gone(int2 at, int2 own2, int2 mask2) {  // (y: its side of the army's colour)
-  return wiped.Load(int3(clamp(at * mask2 / own2, 0, mask2 - 1), 0)).rg;
-}
-float4 Own(int2 at) {
-  float4 b = own.Load(int3(at, 0));
-  if (wipe.x <= 0) return b;
-  int2 own2, mask2;
-  own.GetDimensions(own2.x, own2.y);
-  wiped.GetDimensions(mask2.x, mask2.y);
-  float2 gone = Gone(at, own2, mask2);
-  if (gone.x <= 0) return b;
-  int reach = clamp((int)ceil((wipe.y + 2) * own2.x / mask2.x), 1, 8);
-  float4 sum = 0;
-  float weight = 0;
-  for (int y = -reach; y <= reach; ++y)
-    for (int x = -reach; x <= reach; ++x) {
-      int2 to = at + int2(x, y);
-      if ((!x && !y) || any(to < 0) || any(to >= own2)) continue;
-      float2 there = Gone(to, own2, mask2);
-      float w = (1 - there.x) * (abs(there.y - gone.y) < 0.5 ? 1 : 0.002) / (x * x + y * y);
-      sum += own.Load(int3(to, 0)) * w, weight += w;
-    }
-  return weight > 0 ? lerp(b, sum / weight, saturate(gone.x * wipe.x)) : b;
-}
+)hlsl"
+MOHO_OWN_PAINT R"hlsl(
 float4 Plain(int2 at) {
   float4 b = Own(at), i = ink.Load(int3(at, 0));
   if (lay.x < 0.5) {
@@ -1693,6 +1770,26 @@ float4 Laid(int2 at) {
 }
 )hlsl";
 
+// [finer] The unit's own picture with more pixels, as the card draws it from near: between the middles of its pixels.
+const char kFiner[] = R"hlsl(
+cbuffer LayConstants : register(b1) {
+  float4 lay, game;
+  float4 wipe;  // (x and y as below; z: how many times finer)
+};
+Texture2D wiped : register(t11);
+Texture2D own : register(t6);
+RWTexture2D<float4> to : register(u0);
+)hlsl" MOHO_OWN_PAINT R"hlsl(
+[numthreads(8, 8, 1)] void CS(uint3 id : SV_DispatchThreadID) {
+  int2 size;
+  own.GetDimensions(size.x, size.y);
+  float2 at = (id.xy + 0.5) / wipe.z - 0.5, part = frac(at);
+  int2 a = (int2)floor(at), b = (a + 1) % size;
+  a = (a + size) % size;
+  to[id.xy] = lerp(lerp(Own(a), Own(int2(b.x, a.y)), part.x), lerp(Own(int2(a.x, b.y)), Own(b), part.x), part.y);
+}
+)hlsl";
+
 const char kSmaller[] = R"hlsl(
 cbuffer SmallerConstants : register(b1) { float4 from; };  // x: the level read, y: 1 = its mean, for the next one
 Texture2D above : register(t6);
@@ -1712,6 +1809,15 @@ RWTexture2D<float4> to : register(u0);
 
 }  // namespace
 
+// [finer] How many times finer than its own textures a unit is painted: the game's have 1024 pixels or fewer for a whole unit, and a line three of
+// them wide is a smear from near. The larger side comes to kFine, at most four times (the relief's, often half the colour's, eight).
+constexpr int kFine = 2048;
+int FinerOf(int width, int height, int most) {
+  int f = 1;
+  while (f < most && std::max(width, height) * f * 2 <= kFine) f *= 2;
+  return f;
+}
+
 void UnitSkin::LetGo(gfx::Device& device, render::ModelCache& models) {
   models.SetSkin(unit_, worn_, own_);
   if (ink_[PaintSheet::Tint]) device.Destroy(ink_[PaintSheet::Tint]);
@@ -1720,10 +1826,11 @@ void UnitSkin::LetGo(gfx::Device& device, render::ModelCache& models) {
     if (worn_[k]) device.Destroy(worn_[k]);
     if (ink_[k]) device.Destroy(ink_[k]);
     if (above_[k]) device.Destroy(above_[k]);
-    worn_[k] = ink_[k] = own_[k] = above_[k] = {};
-    at_[k] = -1;
+    if (base_[k]) device.Destroy(base_[k]);
+    worn_[k] = ink_[k] = own_[k] = above_[k] = base_[k] = {};
+    at_[k] = -1, finer_[k] = 1;
   }
-  for (gfx::Pipeline* p : {&lay_, &smaller_}) {
+  for (gfx::Pipeline* p : {&lay_, &smaller_, &fine_}) {
     if (*p) device.Destroy(*p);
     *p = {};
   }
@@ -1763,6 +1870,9 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
       Want w{0, 0, second && k == PaintSheet::Relief, 1u << k};
       if (!now[k] || !textures.Size(now[k], &w.width, &w.height, &levels_[k]) || w.width < 16 || w.height < 16) continue;
       own_[k] = now[k];
+      finer_[k] = FinerOf(w.width, w.height, k == PaintSheet::Relief ? 8 : 4);
+      w.width *= finer_[k], w.height *= finer_[k];
+      for (int f = finer_[k]; f > 1; f /= 2) ++levels_[k];
       const auto like = std::find_if(wants.begin(), wants.end(), [&](const Want& o) { return o.width == w.width && o.height == w.height && o.second == w.second; });
       at_[k] = static_cast<int>(like - wants.begin());
       if (like == wants.end()) wants.push_back(w);
@@ -1796,7 +1906,7 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
       shown = wipeMask_;
       {
         const std::vector<uint8_t>& r = relief ? relief->Picture(PaintSheet::Relief) : std::vector<uint8_t>();
-        const int w = wipeWidth_, h = wipeHeight_, rw = relief ? relief->Width() : 0, rh = relief ? relief->Height() : 0;
+        const int w = wipeWidth_, h = wipeHeight_, rw = relief ? relief->Width() : 0, rh = relief ? relief->Height() : 0, was = rw / finer_[PaintSheet::Relief];
         std::vector<uint8_t> near(shown.size(), 0);
         if (!r.empty())
           for (int y = 0; y < h; ++y)
@@ -1806,7 +1916,7 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
             }
         // (grown by a line's half width: a row pass, then a column pass)
         std::vector<uint8_t> grown(near.size(), 0);
-        const int reach = paint.wipeNear > 0 ? std::clamp(paint.wipeNear * w / std::max(rw, 1), 1, 32) : wipeReach_;
+        const int reach = paint.wipeNear > 0 ? std::clamp(paint.wipeNear * w / std::max(was, 1), 1, 32) : wipeReach_;
         for (int y = 0; y < h; ++y)
           for (int x = 0; x < w; ++x) {
             uint8_t any = 0;
@@ -1818,8 +1928,38 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
             uint8_t any = 0;
             for (int k = std::max(y - reach, 0); k <= std::min(y + reach, h - 1) && !any; ++k) any = grown[static_cast<size_t>(k) * static_cast<size_t>(w) + static_cast<size_t>(x)];
             uint8_t& here = shown[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)];
-            here = here && (any || (paint.wipeAll && here == 255)) ? 255 : 0;
+            here = here == 128 && any ? 1 : here && (any || (paint.wipeAll && here == 255)) ? 255 : 0;
           }
+        // of a vent's bar or a mark (128) goes what a line is drawn along, or nearly all over; one that only crosses it would cut a hole in it
+        const int along = (reach * 2 + 3) * 3;
+        std::vector<size_t> part;
+        auto gather = [&](size_t first, auto&& in, auto&& take) {  // (what hangs together with it; the longer side of the box round it)
+          part.assign(1, first), take(first);
+          int x0 = w, x1 = 0, y0 = h, y1 = 0;
+          for (size_t k = 0; k < part.size(); ++k) {
+            const int x = static_cast<int>(part[k] % static_cast<size_t>(w)), y = static_cast<int>(part[k] / static_cast<size_t>(w));
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+            for (int b = std::max(y - 1, 0); b <= std::min(y + 1, h - 1); ++b)
+              for (int a = std::max(x - 1, 0); a <= std::min(x + 1, w - 1); ++a)
+                if (const size_t to = static_cast<size_t>(b) * static_cast<size_t>(w) + static_cast<size_t>(a); in(to)) take(to), part.push_back(to);
+          }
+          return std::max(x1 - x0, y1 - y0) + 1;
+        };
+        std::vector<uint8_t> seen(shown.size(), 0);
+        for (size_t i = 0; i < shown.size(); ++i) {  // (by the whole bar)
+          if (shown[i] != 1 || seen[i]) continue;
+          gather(i, [&](size_t to) { return wipeMask_[to] == 128 && !seen[to]; }, [&](size_t to) { seen[to] = 1; });
+          size_t under = 0;
+          for (const size_t k : part) under += shown[k] == 1;
+          if (under * 10 >= part.size() * 6)
+            for (const size_t k : part)
+              if (shown[k] == 1) shown[k] = 255;
+        }
+        for (size_t i = 0; i < shown.size(); ++i) {
+          if (shown[i] != 1) continue;
+          const bool goes = gather(i, [&](size_t to) { return shown[to] == 1; }, [&](size_t to) { shown[to] = 2; }) >= along;
+          for (const size_t k : part) shown[k] = goes ? 255 : 0;
+        }
       }
       if (std::none_of(shown.begin(), shown.end(), [](uint8_t b) { return b != 0; })) shown.clear();
     }
@@ -1861,6 +2001,26 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
       upload(k);
       if (k == PaintSheet::Color) upload(PaintSheet::Tint);
     }
+  // [finer] its own pictures in the sheets' size, the old lines wiped before
+  const bool wiping = wipe_ && paint.wipe > 0;
+  for (int k = 0; k < PaintSheet::Worn; ++k) {
+    if (at_[k] < 0 || finer_[k] < 2 || (base_[k] && !whole)) continue;
+    const PaintSheet& s = *sheets_[static_cast<size_t>(at_[k])];
+    gfx::TargetDesc td;
+    td.width = s.Width(), td.height = s.Height(), td.storage = true;
+    if (!base_[k]) base_[k] = device.CreateTarget(td);
+    if (!base_[k] || !pass(&fine_, "a unit's own paint, finer", kFiner)) return;
+    const float c[12] = {0, 0, 0, 0, 0, 0, 0, 0, wiping ? std::min(paint.wipe, 1.0f) : 0.0f, static_cast<float>(wipeReach_), static_cast<float>(finer_[k]), 0};
+    device.SetPipeline(fine_);
+    device.SetConstants(1, c, sizeof c);
+    device.SetTexture(6, own_[k]);
+    device.SetTexture(11, wiping ? wipe_ : own_[k]);
+    device.SetStorage(0, base_[k], 0);
+    device.Dispatch(static_cast<uint32_t>((td.width + 7) / 8), static_cast<uint32_t>((td.height + 7) / 8), 1);
+    device.SetStorage(0, {});
+    device.SetTexture(6, {}), device.SetTexture(11, {});
+  }
+  auto under = [&](int k) { return base_[k] ? base_[k] : own_[k]; };
   for (int k = 0; k < PaintSheet::Worn; ++k) {
     if (at_[k] < 0 || (worn_[k] && !whole && touched[static_cast<size_t>(at_[k])].empty())) continue;
     const PaintSheet& s = *sheets_[static_cast<size_t>(at_[k])];
@@ -1882,17 +2042,17 @@ void UnitSkin::Draw(gfx::Device& device, render::ModelCache& models, render::Tex
       const bool beside = at_[PaintSheet::Material] == at_[PaintSheet::Color];
       const bool tinted = k == PaintSheet::Color && ink_[PaintSheet::Tint];
       const bool lifted = !lod.labPbr && k == PaintSheet::Color && at_[PaintSheet::Material] >= 0;
-      const bool wiping = wipe_ && paint.wipe > 0;
+      const bool here = wiping && !base_[k];  // (else it is wiped already)
       const float c[12] = {static_cast<float>(k), lod.labPbr ? 1.0f : 0.0f, inColor ? 1.0f : 0.0f, static_cast<float>(level), lifted && lod.faction < 3 ? static_cast<float>(lod.faction) : 0.0f, beside ? 1.0f : 0.0f, tinted ? 1.0f : 0.0f, own_[PaintSheet::Material] ? 1.0f : 0.0f,
-                           wiping ? std::min(paint.wipe, 1.0f) : 0.0f, static_cast<float>(wipeReach_), 0, 0};
+                           here ? std::min(paint.wipe, 1.0f) : 0.0f, static_cast<float>(wipeReach_), 0, 0};
       device.SetPipeline(lay_);
       device.SetConstants(1, c, sizeof c);
-      device.SetTexture(6, own_[k]);
+      device.SetTexture(6, under(k));
       device.SetTexture(7, ink_[k]);
       device.SetTexture(8, inColor || (lifted && beside) ? ink_[PaintSheet::Material] : ink_[k]);
-      device.SetTexture(9, (lifted || tinted) && own_[PaintSheet::Material] ? own_[PaintSheet::Material] : ink_[k]);
+      device.SetTexture(9, (lifted || tinted) && own_[PaintSheet::Material] ? under(PaintSheet::Material) : ink_[k]);
       device.SetTexture(10, tinted ? ink_[PaintSheet::Tint] : ink_[k]);
-      device.SetTexture(11, wiping ? wipe_ : ink_[k]);
+      device.SetTexture(11, here ? wipe_ : ink_[k]);
       run(worn_[k], level, level);
     }
     device.SetPipeline(smaller_);

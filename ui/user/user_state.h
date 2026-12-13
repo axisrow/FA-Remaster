@@ -538,9 +538,9 @@ bool IssueToSelectionAt(lua_State* L, const std::string& order, uint32_t entity,
                         bool form = false, float heading = NAN, uint32_t coordWith = 0xffffffffu);
 // The right click's transport orders on a unit ("CallTransport", "Transport": RightClickOrder's answers).
 bool IssueTransportOrderAt(lua_State* L, const std::string& order, uint32_t entity, bool clear);
-// A Script order at a place for the selected units, as the game's own script allows it
+// A Script order at a place, or at a unit (0xffffffff: none), for the selected units, as the game's own script allows it
 // (VerifyScriptCommand): FAF's attack-move, an ability. True when the click is used up.
-bool IssueScriptAt(lua_State* L, float x, float y, float z, bool clear);
+bool IssueScriptAt(lua_State* L, float x, float y, float z, uint32_t entity, bool clear);
 // Where the main camera listens from, for the world's sounds (worldview.cpp): its eye, the place
 // it looks at, the direction to the screen's right along the ground, and its zoom. False before
 // the camera is placed.
@@ -903,6 +903,10 @@ struct LookSettings {
   // world itself (off: black under the interface). WorldPicture::SetStrategicIcons,
   // SetSelectionMarks, SetWorldShown (renderer request 27).
   bool strategicIcons = true, selectionMarks = true, worldShown = true;
+  // ui_RenderIcons (0xf57b27, on at first; the key action Render_Icons): off, no strategic icon is drawn for a unit that
+  // is neither selected nor under the mouse (READ 0x85c0b1: those two, bytes +0x55 and +0x56 of the icon's record, still
+  // are: which is which is INFERRED). Here off leaves them all out, as the cinematics' switch does.
+  bool iconsDrawn = true;
   bool bloom = true;
   // ren_MinimapRanges (FAF 3840: the minimap's range rings drawn only while on, Cartographic::Render 0x7d19ff): kept
   // for the scripts that set it; our minimap draws no range rings (the renderer, ui request 44), so it changes nothing.
@@ -1112,6 +1116,13 @@ struct FrameCostMeter {
   void Note(float gpuMs);  // a frame of the game's picture, the card's milliseconds (0: not known, left out)
 };
 FrameCostMeter& FrameCost();
+// moho64ui_RestartFrameStats() (a test run's script only, TestFileWritesAllowed): the window's per-frame totals of the
+// run (its "window: per frame" and "frame to frame" lines at the end) start again, after the usual warm-up, as when
+// another state is shown: a measurement of one part of a game (replay 42's late part, reached at a higher speed).
+// Only in a window run of --frames 600 or more (the warm-up is 300 frames; a shorter or unlimited run has none), and
+// only when 300 frames still come after the request; any interface script of a test run may ask. The log says when.
+// The window's loop takes the request (TakeFrameStatsRestart: true once per request).
+bool TakeFrameStatsRestart();
 // The unit under the mouse in the main world view (0xffffffff: none, or the mouse is over
 // something else), by the picture last drawn (worldview.cpp); an army's colour as scripts take
 // colours, "aarrggbb" (session_bindings.cpp; army counted from 1).
@@ -1122,6 +1133,8 @@ std::string ArmyColorOf(lua_State* L, int army);
 // view's picture (false without a picture; then PlaceInCameraView says roughly whether a place
 // is in view); the place of the world under the mouse (false without a world view).
 void WorldCameraShowBox(lua_State* L, const float lo[3], const float hi[3], float seconds);
+// The world camera goes to the first living one of these units at once, at the zoom it has.
+void WorldCameraGoTo(lua_State* L, const std::vector<uint32_t>& ids);
 // The cinematic camera for replays and the photo (worldview.cpp; ours, not the original's: the renderer's
 // CineCamera and TakePhoto, Chris's approval of 2026-10-17). The console's remaster_cinecam [on|off] (no word:
 // it turns over), in a replay only (in a game one plays it says so and does nothing): on, it takes over from the
@@ -1130,6 +1143,8 @@ void WorldCameraShowBox(lua_State* L, const float lo[3], const float hi[3], floa
 // <the preferences' folder>/screenshots, named by the PC clock's date and time (in any game).
 void CineCameraCommand(lua_State* L, const std::string& value);
 void CinePhotoCommand(lua_State* L, const std::string& rest = std::string());
+// Dump_Frame, the game's "Take a screen shot" (Ctrl-F): the window as it shows, interface and all, as a PNG beside the photos.
+void ScreenshotCommand(lua_State* L);
 // cam_SetLOD <camera> <scale> (worldview.cpp): the LOD scale of a camera, as the original's console command sets it.
 void CameraLodCommand(lua_State* L, const std::string& rest);
 // UI_TrackUnit <camera> ... (worldview.cpp): each named camera follows the selection, or lets go (the original's).
@@ -1285,6 +1300,9 @@ const BuildTemplate* ActiveBuildTemplate(lua_State* L);
 // How far apart buildings of a kind stand in a row (along x and along z, map units): the larger
 // of the blueprint's footprint and its skirt, at least 1.
 void BuildSpacingOf(lua_State* L, const std::string& blueprint, float* alongX, float* alongZ);
+// Its footprint alone, in whole cells: the blueprint's Footprint.SizeX / SizeZ, else its SizeX / SizeZ rounded up (the
+// game's build_templates.lua asks it so).
+void FootprintOf(lua_State* L, const std::string& blueprint, float* sizeX, float* sizeZ);
 // Whether a building of that kind at that site would lie over a building the player's units
 // have been ordered to build and have not begun (the ground of the two meets; edges may
 // touch). `adding`: the new order comes after the selected units' orders (Shift); without it
@@ -1363,6 +1381,7 @@ bool ScreenToWorld(lua_State* L, float x, float y, float out[3]);
 struct EconomyMark {
   float position[3];
   float energy, mass;
+  float iconFrom;  // its mesh's IconFadeInZoom: from there on it is its strategic icon (no numbers then)
 };
 void EconomyMarks(lua_State* L, std::vector<EconomyMark>* out);
 // A unit's place and turn as the last beat left them (position x, y, z; orientation a quaternion

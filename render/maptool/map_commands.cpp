@@ -397,7 +397,7 @@ const std::vector<Command>& Commands() {
         {"unit", "text", false, 0, 0, "its blueprint id (the one open, or shown)"}}},
       {"lines_wipe",
        "Wipes the original's own painted lines off the open unit (the game's model and texture; not on a remastered one): those under what is painted here (within a line's width, or `near`, of a "
-       "groove sunk here: a contour's joint, a line), or all of them. Where its texture has them (found as lines_trace finds them), its colour, relief and material are those of the plain plate beside them, and what is painted lies over that. Lamps, coloured markings (a hazard's yellow and the black between), and what stands close together or is a speck (vents, treads, bolts) stay; under a line drawn here a vent's go too. Kept in the paint (paint_save: the values, and _wipe.png where they are). One undo. "
+       "groove sunk here: a contour's joint, a line), or all of them. Where its texture has them (found as lines_trace finds them), its colour, relief and material are those of the plain plate beside them, and what is painted lies over that. Lamps, coloured markings (a hazard's yellow and the black between), and what stands close together, in a row of equals or is a speck (vents, treads, bolts, marks) stay; one goes only where a line is drawn along it, not where one crosses it. Kept in the paint (paint_save: the values, and _wipe.png where they are). One undo. "
        "Answers how many pixels of lines.",
        {{"strength", "number", false, 0, 1, "how much (1); 0: none, the old lines back"},
         {"contrast", "number", false, 0.005, 1, "a line is darker than what is round it by so much, 0..1 (0.05)"},
@@ -408,8 +408,8 @@ const std::vector<Command>& Commands() {
         {"unit", "text", false, 0, 0, "its blueprint id (the one open)"}}},
       {"lines_generate",
        "Makes armour lines by a faction's own rules on the plates named, or on every plate (whole), as contours like those drawn by hand: the Cybran's a border inside the plate's edge with cut corners, traces along it that step "
-       "sideways, tabs, steep cuts, some in threes, slot rows, grilles, broad bands, or a web of cells; the UEF's straight panels side by side, some framed, with ribs, vents and hatches in them. Every line but slots, ribs and bands ends on another, none cross. Two plates that face each other (a pod's two sides) get the same lines mirrored. Lines that are there already stay: where they "
-       "divide a plate each closed part is made by itself (cell: only the one clicked), and nothing is laid closer to them than three gaps. "
+       "sideways, tabs, steep cuts, some in threes, slot rows, grilles, broad bands, or a web of cells; the UEF's straight panels side by side, some framed, with ribs, vents and hatches in them; the Aeon's long lines along the plate's sides that step at 45 degrees, brackets on its edge, pairs straight across, long curves, short thick marks; the Seraphim's rings and pointed ovals, and lines between them that step and fork, in the army's colour. Every line but slots, ribs, marks and bands ends on another, none cross. Two plates that face each other (a pod's two sides) get the same lines mirrored. Lines that are there already stay: where they "
+       "divide a plate each closed part is made by itself (cell: only the one clicked), and nothing is laid closer to them than three gaps. On a unit that wears the game's own texture a line stops at a painted vent, mark or lamp, and an Aeon unit's painted colour fields divide a plate too (not with cell). "
        "Kept as a set: with set its values change and it is made again (again: one undo while dragging); another seed gives another layout. A line of it changed by hand leaves the set and stays. Naming a plate "
        "that a set has lines on makes that plate anew. One undo. Answers with the set, its lines and plates.",
        {{"set", "number", false, 1, 4294967295.0, "this one again with the values given (none: a new one)"},
@@ -422,24 +422,24 @@ const std::vector<Command>& Commands() {
         {"section", "yesno", false, 0, 0, "the places (three or more) are the corners of a part of one plate: lines only within them (no)"},
         {"cell", "yesno", false, 0, 0, "each place means only the closed part it lies in, between the lines that are there (no)"},
         {"whole", "yesno", false, 0, 0, "every plate of the unit that is large enough; those another set has stay as they are, and of plates that wear the same part of the texture only the largest is taken (no)"},
-        {"least", "number", false, 0.005, 1, "whole: the narrowest plate, in shares of the unit's longest side (0.025)"},
-        {"faction", "text", false, 0, 0, "whose rules: cybran or uef (the unit's own by its id; cybran for any other). Changed on a set: pattern and angle become that faction's"},
-        {"pattern", "text", false, 0, 0, "cybran: full, traces (the border and what runs along), cuts (the border, tabs and cuts), border or web (the border and cells of five and six sides); uef: full, panels (the border and panels, nothing in them), ribs (more of them ribbed), border (full)"},
+        {"least", "number", false, 0.005, 1, "whole: the narrowest plate, in shares of the unit's longest side (0.025; seraphim 0.014)"},
+        {"faction", "text", false, 0, 0, "whose rules: cybran, uef, aeon or seraphim (the unit's own by its id; cybran for any other). Changed on a set: pattern, angle and bend become that faction's"},
+        {"pattern", "text", false, 0, 0, "cybran: full, traces (the border and what runs along), cuts (the border, tabs and cuts), border or web (the border and cells of five and six sides); uef: full, panels (the border and panels, nothing in them), ribs (more of them ribbed), border; aeon: full, flow (the long lines alone), brackets, sweeps (the curves), circuit (a close maze), border; seraphim: full, rings, ovals, veins (the lines alone), border (full)"},
         {"density", "number", false, 0, 1, "how many lines: 0 few and wide apart, 1 many (0.5)"},
         {"inset", "number", false, 0, 10, "how far the border lies from the plate's edge, world units (0: by the plate's width)"},
         {"border", "number", false, 0, 2, "lines of the border: 0 none, 1, or 2 side by side (1)"},
         {"corners", "number", false, 0, 2, "how much of the border's sharp corners is cut off, 0 none (1)"},
         {"open", "number", false, 0, 1, "how often a border is left out, open on a side or keeps corners uncut: 0 never, every plate alike (0.5)"},
-        {"slots", "number", false, 0, 4, "rows of three to eight short bars on a plate, at most; uef: panels with ribs or broad slots (1)"},
+        {"slots", "number", false, 0, 4, "rows of three to eight short bars on a plate, at most; uef: panels with ribs or broad slots; aeon: groups of two to four short marks; seraphim: small rings at lines' ends, twice as many (1)"},
         {"grilles", "number", false, 0, 4, "framed grilles on a plate, at most; on large plates only; uef: framed vents (1)"},
-        {"angle", "number", false, 10, 80, "the angle a trace steps sideways at, degrees to the plate's long way (30; uef 45)"},
+        {"angle", "number", false, 10, 80, "the angle a trace steps sideways at, degrees to the plate's long way (30; the others 45)"},
         {"cut", "number", false, 20, 90, "cybran: the angle the cuts stand at, degrees to the plate's long way (60)"},
         {"bands", "number", false, 0, 6, "broad bands on a plate, at most (1: about one plate in three has one); uef: how many of the bar panels have broad slots instead of ribs"},
         {"gap", "number", false, 0.0005, 10, "each joint's width, world units (by the unit's size)"},
-        {"raise", "number", false, 0, 10, "each side raised so far, world units (half the gap)"},
+        {"raise", "number", false, 0, 10, "each side raised so far, world units (half the gap; aeon and seraphim a quarter)"},
         {"seed", "number", false, 1, 1000000, "another layout of the same values (1)"},
         {"next", "yesno", false, 0, 0, "set: the next seed (no)"},
-        {"bend", "number", false, 1, 60, "surfaces that turn no more than so many degrees are one plate (20)"},
+        {"bend", "number", false, 1, 60, "surfaces that turn no more than so many degrees are one plate (20; aeon and seraphim 45: their hulls are round)"},
         {"mirror", "yesno", false, 0, 0, "the same on the unit's other side; a plate across the middle is made the same on both its halves (yes)"},
         {"layer", "text", false, 0, 0, "the layer's name (Lines; made on top when there is none)"},
         {"again", "yesno", false, 0, 0, "in place of the last change (a slider being dragged: one undo)"},
@@ -1310,7 +1310,8 @@ const std::vector<Command>& Commands() {
        "they were. Nothing of it is saved. The lights_ commands work on it.",
        {{"unit", "text", false, 0, 0, "its blueprint id; left out: no more"},
         {"heading", "number", false, -360, 360, "degrees it is turned (0: it faces south, toward a view of heading 0)"},
-        {"beside", "yesno", false, 0, 0, "the game's own model to the right of ours, where there is one of ours (no)"}}},
+        {"beside", "yesno", false, 0, 0, "the game's own model to the right of ours, where there is one of ours (no)"},
+        {"original", "yesno", false, 0, 0, "the game's own model alone, in the place of ours and with the same view, to look at it closely (no)"}}},
       {"unit_layer_set",
        "Tries dirt, dust, snow, wet, rust or scorch over a unit or structure, ours or the game's own, to see how it looks: nothing is written and the unit stays as it is. Every one of that unit "
        "placed or shown wears it (the original beside ours stays clean). What is not given stays; without layer: what it wears. Undo takes it back.",
@@ -1664,6 +1665,13 @@ std::string Quoted(const std::string& text) {
   return out + "\"";
 }
 
+// [viewer] What --viewer leaves: looking at maps, units and effects. None of them writes anything but view_shot's pictures, and none takes a path.
+static bool ForLooking(const std::string& name) {
+  static const std::vector<std::string> these = {"help", "status", "map_list", "map_open", "map_info", "view_get", "view_set", "view_whole", "view_shot", "light_set", "looks_set", "ground_at", "unit_list", "unit_show",
+                                                 "unit_place", "unit_clear", "unit_pose", "death_play", "weapon_list", "weapon_play", "effect_list", "effect_play", "play_get", "play_stop", "quit"};
+  return std::find(these.begin(), these.end(), name) != these.end();
+}
+
 std::string MapCommands::List() const {
   auto values = [](const std::vector<Value>& list) {
     std::string out = "[";
@@ -1676,8 +1684,10 @@ std::string MapCommands::List() const {
   };
   std::string out;
   auto add = [&](const auto& c) { out += std::string(out.empty() ? "" : ",") + "{\"name\":" + Quoted(c.name) + ",\"what\":" + Quoted(c.what) + ",\"values\":" + values(c.values) + "}"; };
-  for (const Command& c : Commands()) add(c);
-  for (const OutsideCommand& c : outside_) add(c);
+  for (const Command& c : Commands())
+    if (!viewer || ForLooking(c.name)) add(c);
+  for (const OutsideCommand& c : outside_)
+    if (!viewer) add(c);
   return "{\"commands\":[" + out + "],\"camera\":" + values(CameraValues()) + "}";  // (camera: what each of a list of views holds)
 }
 
@@ -1706,8 +1716,9 @@ const OutsideCommand* MapCommands::Outside(const std::string& name) const {
 }
 
 void MapCommands::Run(const std::string& name, const JsonValue& values, Answer answer, const char* by) {
-  const Command* c = Find(name);
-  const OutsideCommand* outside = c ? nullptr : Outside(name);
+  const bool there = !viewer || ForLooking(name);  // [viewer]
+  const Command* c = there ? Find(name) : nullptr;
+  const OutsideCommand* outside = c || viewer ? nullptr : Outside(name);
   std::string why;
   if (!c && !outside) return answer(false, Quoted("there is no command \"" + name + "\"; help lists them"));
   if (!Check(c ? c->values : outside->values, values, &why)) return answer(false, Quoted(name + ": " + why));
@@ -1799,9 +1810,9 @@ bool MapCommands::FrameUnit(const JsonValue& v, float shape, render::Camera* c, 
   if (which == sides.size()) return *why = "frame is front, back, left, right, above or corner", false;
   if (v["x"].kind == JsonValue::Number || v["z"].kind == JsonValue::Number || v["up"].kind == JsonValue::Number) return *why = "either frame or x, z and up", false;
   const render::World& world = *picture_->world();
-  const auto f = std::find_if(world.figures.begin(), world.figures.end(), [&](const render::World::Figure& g) { return !g.original && g.unit == unitShown_; });
+  const auto f = std::find_if(world.figures.begin(), world.figures.end(), [&](const render::World::Figure& g) { return g.unit == unitShown_; });  // (ours first, where both stand)
   if (unitShown_.empty() || f == world.figures.end()) return *why = "no unit is shown alone: unit_show or paint_open first", false;
-  const render::Model* model = picture_->world()->models.Unit(unitShown_);
+  const render::Model* model = picture_->world()->models.Unit(unitShown_, f->original);
   const float turn = which < 4 ? static_cast<float>(which) * 90 : which == 4 ? 0.0f : 35.0f;
   c->heading = v["heading"].kind == JsonValue::Number ? static_cast<float>(v["heading"].number) * kDegree : f->heading + turn * kDegree;
   c->pitch = static_cast<float>(v["pitch"].NumberOr(which < 4 ? 8 : which == 4 ? 90 : 25)) * kDegree;
@@ -2096,11 +2107,12 @@ bool MapCommands::ShowUnit(const JsonValue& v, std::string* why, std::string* js
   render::World& world = *picture_->world();
   const std::string id = Lower(v["unit"].text);
   if (!Plain(id, 32, true) || !vfs_->GetFileInfo(world.models.UnitBlueprintPath(id))) return *why = "there is no unit \"" + v["unit"].text + "\"; unit_list gives them", false;
-  const render::Model* model = world.models.Unit(id);
+  const bool ours = vfs_->Exists("/preview/" + id + "/" + id + "_lod0.scm");
+  const bool alone = ours && Yes(v["original"], false);  // [viewer] the game's own in the place of ours
+  const render::Model* model = world.models.Unit(id, alone);
   if (!model->ok) return *why = "the model of " + id + " cannot be read", false;
   const render::Vec3 size = (model->boundsMax - model->boundsMin) * model->scale;
-  const bool ours = vfs_->Exists("/preview/" + id + "/" + id + "_lod0.scm");
-  const bool beside = ours && v["beside"].kind == JsonValue::Bool && v["beside"].boolean;
+  const bool beside = ours && !alone && v["beside"].kind == JsonValue::Bool && v["beside"].boolean;
   const float wide = std::max(size.x, size.z), apart = beside ? wide * 0.5f + std::max(0.4f, wide * 0.15f) : 0;
   render::BpValue bp;
   if (const auto text = vfs_->ReadFile(world.models.UnitBlueprintPath(id))) render::ReadBlueprintFile(*text, &bp);
@@ -2144,11 +2156,11 @@ bool MapCommands::ShowUnit(const JsonValue& v, std::string* why, std::string* js
   StopPlay();
   world.figures.clear();
   for (const bool original : {false, true}) {
-    if (original && !beside) break;
+    if (original ? !beside && !alone : alone) continue;
     render::World::Figure f;
     f.unit = id;
     f.original = original;
-    f.position = {place.x + (original ? apart : -apart), 0, place.z};
+    f.position = {place.x + (original ? apart : -apart), 0, place.z};  // (alone: apart is 0)
     f.position.y = picture_->GroundHeight(f.position.x, f.position.z);
     f.heading = static_cast<float>(v["heading"].NumberOr(0)) * kDegree;
     world.figures.push_back(f);
@@ -2166,7 +2178,7 @@ bool MapCommands::ShowUnit(const JsonValue& v, std::string* why, std::string* js
   unitShown_ = id, unitBeside_ = beside;
   if (const auto trial = lightTrials_.find(id); trial != lightTrials_.end()) ShowLights(id, std::string(trial->second), why);
   PoseFigures();
-  *json = "{\"shown\":" + Quoted(id) + ",\"ours\":" + YesNo(ours) + ",\"beside\":" + YesNo(beside) + ",\"size\":{\"wide\":" + Number(size.x) + ",\"high\":" + Number(size.y) + ",\"long\":" + Number(size.z) +
+  *json = "{\"shown\":" + Quoted(id) + ",\"ours\":" + YesNo(ours) + ",\"beside\":" + YesNo(beside) + ",\"original\":" + YesNo(alone || !ours) + ",\"size\":{\"wide\":" + Number(size.x) + ",\"high\":" + Number(size.y) + ",\"long\":" + Number(size.z) +
           "},\"x\":" + Number(place.x) + ",\"z\":" + Number(place.z) + ",\"view\":" + View(camera) + (best >= 1000 ? std::string(",\"note\":\"the map has no ") + (ship ? "water" : "dry ground") + " with room for it\"" : "") + "}";
   return true;
 }
@@ -3410,6 +3422,21 @@ static void JoinPoints(const render::UnitSurface& surface, const std::string& si
   JoinPoints(surface, side, least, off, to, deep - 1, path);
 }
 
+// [lines] The stretches of a stroke on another part than the rest of it, for its answer (`json` gets them, each with its ends) and in words.
+static std::string StrayNote(const std::vector<PaintStray>& strays, const render::Model& model, std::string* json) {
+  std::string list, note;
+  for (const PaintStray& s : strays) {
+    const std::string part = static_cast<size_t>(s.bone) < model.bones.size() ? model.bones[static_cast<size_t>(s.bone)].name : "";
+    const float over = std::round(s.over * model.scale * 1e4f) / 1e4f;
+    list += (list.empty() ? "" : ",") + std::string("{\"from\":") + Triple(s.from) + ",\"to\":" + Triple(s.to) + (s.over == 0 ? ",\"breaks\":true" : ",\"over\":" + Number(over)) + ",\"part\":" + Quoted(part) + "}";
+    if (!note.empty()) continue;
+    note = s.over == 0 ? std::string("it breaks off: the unit has no surface in between") : "a piece of it lies on another surface (" + part + "), " + Number(std::fabs(over)) + (over > 0 ? " above" : " under") + " the rest";
+  }
+  if (strays.empty()) return "";
+  json->insert(json->size() - 1, ",\"stray\":[" + list + "]");
+  return note + (strays.size() > 1 ? ", and " + std::to_string(strays.size() - 1) + " more such" : "") + "; stray gives where";
+}
+
 // Where `to` goes for the path from `from` on to turn by a multiple of so many degrees (`before`: the way it came; none yet: level and upright count, and only where it is near one).
 static render::Vec3 Snapped(const PaintPoint& from, const render::Vec3* before, const PaintPoint& to, float degrees) {
   const render::Vec3 n = Normalize(from.normal + to.normal), v = to.at - from.at;
@@ -3868,14 +3895,19 @@ bool MapCommands::DoPaint(const std::string& name, const JsonValue& v, bool* ove
     const float size = Length(model->boundsMax - model->boundsMin);
     if (!surface) return failed("the model of " + unit + " cannot be painted on");
     const std::string side = Lower(v["from"].StringOr("nearest"));
+    constexpr float kStray = 0.006f;  // [lines] of the unit's size: what is farther from where it should lie is said
+    size_t farOff = 0, farPlace = 0;
+    float farBy = 0;
     const std::vector<std::string> sides = {"nearest", "outside", "front", "back", "left", "right", "above", "below"};
     if (std::find(sides.begin(), sides.end(), side) == sides.end()) return failed("from is nearest, outside, front, back, left, right, above or below");
     if (!v["places"].items.empty()) {
       std::vector<PaintPoint> corners;
       for (const JsonValue& at : v["places"].items) {
         PaintPoint point;
+        const render::Vec3 asked{static_cast<float>(at.items[0].number), static_cast<float>(at.items[1].number), static_cast<float>(at.items[2].number)};
         if (!PlaceOn(*surface, {static_cast<float>(at.items[0].number), static_cast<float>(at.items[1].number), static_cast<float>(at.items[2].number)}, side, &point))
           return failed("nothing of " + unit + " is at " + Number(at.items[0].number) + ", " + Number(at.items[1].number) + ", " + Number(at.items[2].number) + (side == "nearest" || side == "outside" ? "" : " seen from its " + side));
+        if (const float off = Length(point.at - asked); (side == "nearest" || side == "outside") && off > size * kStray && ++farOff == 1) farPlace = corners.size() + 1, farBy = off;
         if (const float snap = static_cast<float>(v["snap"].NumberOr(0)); snap > 0 && !corners.empty()) {
           const render::Vec3 way = corners.size() > 1 ? corners.back().at - corners[corners.size() - 2].at : render::Vec3{};
           PaintPoint snapped;
@@ -3908,7 +3940,9 @@ bool MapCommands::DoPaint(const std::string& name, const JsonValue& v, bool* ove
     const std::string snapped = SnapToLines(v, unit, reach, &s);
     if (s.Area() && s.points.size() > 64) return failed("a " + s.kind + " has 64 corners at most");
     if ((s.kind == "contour" || s.kind == "heat") && s.points.size() < 2) return failed("a " + s.kind + " needs two places at least" + (s.kind == "heat" ? ": the nozzle's, then where the stain ends" : ""));
+    std::vector<PaintStray> strays;
     if (!s.Area() && v["inside"].kind != JsonValue::Number && !Yes(v["outline"], false)) {
+      if (s.Lined() || s.Brushed()) strays = StraysOf(*surface, s.points, size * kStray);
       const float least = std::max(s.size / std::max(model->scale, 1e-6f) * 0.03f, size * 0.0002f);
       // (a contour run on to the face's edge keeps its own first and last place, so that paint_set can run it anew)
       const PaintPoint first = s.points.front(), last = s.points.back();
@@ -3931,11 +3965,16 @@ bool MapCommands::DoPaint(const std::string& name, const JsonValue& v, bool* ove
     std::string json = StrokeJson(s, *model, false);
     if (!snapped.empty()) json.insert(json.size() - 1, ",\"snapped\":" + Quoted(snapped));  // [lines]
     if (s.kind == "plating") json.insert(json.size() - 1, ",\"plates\":" + std::to_string(PlateCount(s, *model)));
-    if (s.kind == "mark" || s.Brushed() || s.kind == "vent" || s.Area()) {
+    std::string note = StrayNote(strays, *model, &json);
+    if (v["window"].items.size() == 3) note.clear();  // (drawn by hand: seen there)
+    if (farOff)
+      note = "place " + std::to_string(farPlace) + (farOff > 1 ? " and " + std::to_string(farOff - 1) + " more" : "") + " of those given is " + Number(std::round(farBy * model->scale * 1e4) / 1e4) + " away from the unit's surface, where it was put" + (note.empty() ? "" : "; and ") + note;
+    if (s.kind != "mark" && !s.Brushed() && s.kind != "vent" && !s.Area()) {
+      if (!note.empty()) json.insert(json.size() - 1, ",\"note\":" + Quoted(note));
+    } else {
       bool folds = false;
       const int n = SharedPlaces(*surface, s, *model, &folds);
-      std::string note;
-      if (folds) note = "the texture under it is laid twice here, mirrored (the plate's halves share it): it comes out split and reversed; move it to one side of the middle";
+      if (folds) note += (note.empty() ? "" : "; and ") + std::string("the texture under it is laid twice here, mirrored (the plate's halves share it): it comes out split and reversed; move it to one side of the middle");
       const float onFace = BoxOnFace(*surface, s, *model);
       if (onFace < 0.9f) {
         json.insert(json.size() - 1, ",\"on_face\":" + Number(std::round(onFace * 100) / 100));
@@ -5033,9 +5072,12 @@ bool MapCommands::Begin(double tick) {
     quit_ = true;
     return done("{\"closing\":true}");
   }
-  if (name == "status")
-    return done("{\"map\":" + (HaveMap() ? Quoted(ground_.map) : std::string("null")) + ",\"view\":" + View(camera) + "," + Looks() + ",\"units_placed\":" +
+  if (name == "status") {
+    std::string ids;
+    for (const std::string& id : trial) ids += (ids.empty() ? "" : ",") + Quoted(id);
+    return done("{" + (viewer ? "\"models_on_trial\":[" + ids + "]," : std::string()) + "\"map\":" + (HaveMap() ? Quoted(ground_.map) : std::string("null")) + ",\"view\":" + View(camera) + "," + Looks() + ",\"units_placed\":" +
                 Number(HaveMap() ? static_cast<double>(picture_->world()->figures.size()) : 0) + ",\"card_ms\":" + Number(picture_->LastStats().gpuMs) + ",\"shots_folder\":" + Quoted(work_ + "/shots") + "}");
+  }
   if (name == "map_list") {
     const std::string search = Lower(v["search"].StringOr(""));
     std::string out;

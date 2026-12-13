@@ -20,6 +20,7 @@
 #include "../jobs.h"
 #include "../world.h"
 #include "map_commands.h"
+#include "map_textures.h"
 
 namespace maptool {
 
@@ -656,8 +657,187 @@ static std::vector<float> Crowd(const std::vector<uint8_t>& m, int w, int h, int
   return share;
 }
 
+// Rows of equal straight strokes side by side, four and more at even steps, along the texture's axes: a grille's slats, a ladder, also where a frame
+// joins them; or three thick short ones close together. Marks in `keep` what of `lines` lies in such a row, its frame too.
+static void KeepSlats(const std::vector<uint8_t>& lines, int w, int h, int reach, std::vector<float>* keep) {
+  struct Stroke {
+    int from, to, first, last;  // along it; across it
+  };
+  for (const bool across : {false, true}) {  // (strokes along x, then along y)
+    const int L = across ? h : w, N = across ? w : h;
+    auto at = [&](int along, int line) { return across ? static_cast<size_t>(along) * static_cast<size_t>(w) + static_cast<size_t>(line) : static_cast<size_t>(line) * static_cast<size_t>(w) + static_cast<size_t>(along); };
+    std::vector<Stroke> all, open;  // (open: they reach into the line before)
+    for (int n = 0; n < N; ++n) {
+      std::vector<Stroke> now;
+      for (int a = 0; a < L; ++a) {
+        if (!lines[at(a, n)]) continue;
+        int b = a;
+        while (b < L && lines[at(b, n)]) ++b;
+        if (b - a >= reach * 3) {
+          Stroke s{a, b, n, n + 1};
+          for (size_t i = 0; i < open.size();)
+            if (open[i].from <= b && open[i].to >= a) s.from = std::min(s.from, open[i].from), s.to = std::max(s.to, open[i].to), s.first = std::min(s.first, open[i].first), open.erase(open.begin() + static_cast<long>(i));
+            else ++i;
+          now.push_back(s);
+        }
+        a = b;
+      }
+      all.insert(all.end(), open.begin(), open.end());
+      open = std::move(now);
+    }
+    all.insert(all.end(), open.begin(), open.end());
+    std::erase_if(all, [&](const Stroke& s) { return s.last - s.first > reach * 3 || s.to - s.from >= reach * 40; });
+    std::sort(all.begin(), all.end(), [](const Stroke& a, const Stroke& b) { return a.first != b.first ? a.first < b.first : a.from < b.from; });
+    std::vector<int> next(all.size(), -1);
+    std::vector<uint8_t> follows(all.size(), 0);
+    for (size_t i = 0; i < all.size(); ++i) {
+      const Stroke& a = all[i];
+      const float l = static_cast<float>(a.to - a.from);
+      for (size_t j = i + 1; j < all.size(); ++j) {
+        const Stroke& b = all[j];
+        const int gap = b.first - a.last;
+        const float other = static_cast<float>(b.to - b.from);
+        if (static_cast<float>(gap) > std::min(l * 0.6f, static_cast<float>(reach * 9))) break;
+        if (gap < 1 || other < l * 0.7f || other > l * 1.43f || std::abs(a.from + a.to - b.from - b.to) > 0.3f * l) continue;
+        next[i] = static_cast<int>(j), follows[j] = 1;
+        break;
+      }
+    }
+    auto close = [&](const std::vector<size_t>& row) {
+      if (row.size() < 3) return;
+      if (row.size() == 3 || std::any_of(row.begin(), row.end(), [&](size_t i) { return all[i].to - all[i].from < reach * 4; }))  // (three, or short ones, only where they are thick and close together: a painted mark)
+        for (size_t k = 0; k < row.size(); ++k) {
+          const Stroke& s = all[row[k]];
+          const int thick = s.last - s.first;
+          if (thick <= reach || s.to - s.from > thick * 8 || (k && s.first - all[row[k - 1]].last > thick * 2)) return;
+        }
+      int from = L, to = 0;
+      for (const size_t i : row) from = std::min(from, all[i].from), to = std::max(to, all[i].to);
+      const int out = reach + 1;
+      for (int n = std::max(all[row.front()].first - out, 0); n < std::min(all[row.back()].last + out, N); ++n)
+        for (int a = std::max(from - out, 0); a < std::min(to + out, L); ++a)
+          if (lines[at(a, n)]) (*keep)[at(a, n)] = 1;
+    };
+    for (size_t i = 0; i < all.size(); ++i) {
+      if (follows[i]) continue;
+      std::vector<size_t> row = {i};
+      for (int j = next[i]; j >= 0; j = next[static_cast<size_t>(j)]) {
+        if (row.size() > 1) {
+          const int was = all[row.back()].first - all[row[row.size() - 2]].first, step = all[static_cast<size_t>(j)].first - all[row.back()].first;
+          if (std::abs(step - was) > std::max(1.5f, 0.25f * static_cast<float>(was))) close(row), row = {row.back()};  // (the steps change: another row)
+        }
+        row.push_back(static_cast<size_t>(j));
+      }
+      close(row);
+    }
+  }
+}
+
+// [smears] Nothing goes by halves: of `lines`, a short piece that goes and hangs on something larger that stays (a grille's frame, its outermost
+// slat) stays with it; a crumb that stays in the midst of a line that goes, goes; and a band wider than any line (a dark seam between two) stays.
+static void WholeParts(const std::vector<uint8_t>& lines, int w, int h, int reach, std::vector<float>* keep) {
+  const size_t all = lines.size();
+  const std::vector<float> core = Spread(Spread(std::vector<float>(lines.begin(), lines.end()), w, h, reach + 1, false), w, h, reach + 1, true);
+  for (size_t i = 0; i < all; ++i)
+    if (lines[i] && core[i] > 0) (*keep)[i] = 1;
+  std::vector<int> of(all, -1);
+  struct Part {
+    bool stays;
+    int wide;
+    std::vector<size_t> pixels;
+  };
+  std::vector<Part> parts;
+  auto around = [&](size_t i, int far, auto&& each) {
+    const int x = static_cast<int>(i % static_cast<size_t>(w)), y = static_cast<int>(i / static_cast<size_t>(w));
+    for (int b = std::max(y - far, 0); b <= std::min(y + far, h - 1); ++b)
+      for (int a = std::max(x - far, 0); a <= std::min(x + far, w - 1); ++a) each(static_cast<size_t>(b) * static_cast<size_t>(w) + static_cast<size_t>(a));
+  };
+  for (size_t first = 0; first < all; ++first) {
+    if (!lines[first] || of[first] >= 0) continue;
+    const int number = static_cast<int>(parts.size());
+    Part p{(*keep)[first] > 0, 0, {first}};
+    of[first] = number;
+    int x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (size_t k = 0; k < p.pixels.size(); ++k) {
+      const int x = static_cast<int>(p.pixels[k] % static_cast<size_t>(w)), y = static_cast<int>(p.pixels[k] / static_cast<size_t>(w));
+      x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+      around(p.pixels[k], 1, [&](size_t to) {
+        if (lines[to] && of[to] < 0 && ((*keep)[to] > 0) == p.stays) of[to] = number, p.pixels.push_back(to);
+      });
+    }
+    p.wide = std::max(x1 - x0, y1 - y0) + 1;
+    parts.push_back(std::move(p));
+  }
+  for (const bool crumbs : {true, false})  // (first what would stay alone, then what hangs on what still stays)
+    for (Part& p : parts) {
+      if (p.stays != crumbs || p.wide > reach * (crumbs ? 5 : 12) || (crumbs && p.pixels.size() > static_cast<size_t>(reach * reach * 10))) continue;
+      size_t largest = 0;
+      for (const size_t i : p.pixels)
+        around(i, 2, [&](size_t to) {  // (a wiped pixel takes its neighbours along)
+          if (const int o = of[to]; o >= 0 && parts[static_cast<size_t>(o)].stays != p.stays) largest = std::max(largest, parts[static_cast<size_t>(o)].pixels.size());
+        });
+      if (largest < p.pixels.size() * (crumbs ? 2 : 3)) continue;
+      p.stays = !p.stays;
+      for (const size_t i : p.pixels) (*keep)[i] = p.stays ? 1.0f : 0.0f;
+    }
+}
+
+// A Seraphim's lines are strokes of the army's colour (`army`, 0..255): `bands`, the strokes no wider than about 2k + 1 pixels, with the small
+// rings and dots they run into; `fields`, its wide areas.
+static void BandsOf(const std::vector<uint8_t>& army, int w, int h, int k, std::vector<uint8_t>* bands, std::vector<uint8_t>* fields) {
+  auto disc = [&](const std::vector<uint8_t>& in, int r, uint8_t look) {  // (the pixels with one of `look` within r of them)
+    std::vector<std::array<int, 2>> round;
+    for (int y = -r; y <= r; ++y)
+      for (int x = -r; x <= r; ++x)
+        if (x * x + y * y <= r * r + r) round.push_back({x, y});
+    std::vector<uint8_t> out(in.size(), 0);
+    for (int y = 0; y < h; ++y)
+      for (int x = 0; x < w; ++x) {
+        const size_t i = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+        if (in[i] == look) {
+          out[i] = 1;
+          continue;
+        }
+        for (const auto& [a, b] : round)
+          if (x + a >= 0 && y + b >= 0 && x + a < w && y + b < h && in[static_cast<size_t>(y + b) * static_cast<size_t>(w) + static_cast<size_t>(x + a)] == look) {
+            out[i] = 1;
+            break;
+          }
+      }
+    return out;
+  };
+  // what hangs together, in either of two: too small, it goes
+  auto drop = [&](std::vector<uint8_t>* of, int least) {
+    std::vector<uint8_t> met(of->size(), 0);
+    std::vector<size_t> part;
+    for (size_t first = 0; first < of->size(); ++first) {
+      if (!(*of)[first] || met[first]) continue;
+      part.assign(1, first), met[first] = 1;
+      int x0 = w, x1 = 0, y0 = h, y1 = 0;
+      for (size_t n = 0; n < part.size(); ++n) {
+        const int x = static_cast<int>(part[n] % static_cast<size_t>(w)), y = static_cast<int>(part[n] / static_cast<size_t>(w));
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+        for (int b = std::max(y - 1, 0); b <= std::min(y + 1, h - 1); ++b)
+          for (int a = std::max(x - 1, 0); a <= std::min(x + 1, w - 1); ++a)
+            if (const size_t to = static_cast<size_t>(b) * static_cast<size_t>(w) + static_cast<size_t>(a); (*of)[to] && !met[to]) met[to] = 1, part.push_back(to);
+      }
+      if (std::max(x1 - x0, y1 - y0) + 1 < least)
+        for (const size_t i : part) (*of)[i] = 0;
+    }
+  };
+  std::vector<uint8_t> full(army.size());
+  for (size_t i = 0; i < army.size(); ++i) full[i] = army[i] > 70;
+  std::vector<uint8_t> in = disc(full, k, 0);  // (its wide areas: what a disc of k fits in)
+  for (uint8_t& b : in) b = !b;
+  *fields = disc(in, k, 1);
+  drop(fields, k * 7);  // (a dot at a line's end, a ring's middle)
+  const std::vector<uint8_t> by = disc(*fields, 2, 1);
+  bands->resize(army.size());
+  for (size_t i = 0; i < army.size(); ++i) (*bands)[i] = army[i] > 24 && !by[i];
+}
+
 // The original's own painted lines in its colour texture, one pixel wider all round (their soft edges), found once for these values. 255: a line
-// on a plain plate. 128: one of many side by side (a vent, a tread) or a speck: wiped only under what is drawn. Never near a lamp or a marking's
+// on a plain plate. 128: one of many side by side (a vent, a tread), a mark or a speck: wiped only where a line is drawn along it. Never near a lamp or a marking's
 // colour (the black between a hazard's yellow too). `side`: where the army's colour lies, the lines across it filled.
 std::shared_ptr<const MapCommands::OldLines> MapCommands::OldLinesOf(const std::string& unit, float contrast, int width) {
   const auto had = oldLines_.find(unit);
@@ -673,6 +853,14 @@ std::shared_ptr<const MapCommands::OldLines> MapCommands::OldLinesOf(const std::
   std::string why;
   if (vfs_->Exists("/preview/" + unit + "/" + unit + "_lod0.scm")) {
     made->why = unit + " is remastered: its own textures are not the game's, wipe their lines where they are made";
+    // [generate] its lamps, for made lines to keep off: the glow in its own pictures (_lab_spec's blue)
+    const std::string from = "/preview/" + unit + "/", glow = from + (vfs_->Exists(from + "textures/" + unit + "_lab_spec.dds") ? "textures/" : "") + unit + "_lab_spec.dds";
+    const std::optional<std::string> spec = vfs_->ReadFile(glow);
+    if (spec && DdsPixels(*spec, 1024, &rgba, &made->w, &made->h)) {
+      made->marks.resize(rgba.size() / 4);
+      for (size_t i = 0; i < made->marks.size(); ++i) made->marks[i] = rgba[i * 4 + 2] > 60 ? 1 : 0;
+      if (std::find(made->marks.begin(), made->marks.end(), 1) == made->marks.end()) made->marks.clear();
+    }
   } else if (!bytes || !render::ParseDds(*bytes, &image, &why) || !render::DecodeRgba(image, 0, &rgba)) {
     made->why = "the game's own texture of " + unit + " (" + file + ") cannot be read" + (why.empty() ? "" : ": " + why);
   } else {
@@ -698,12 +886,28 @@ std::shared_ptr<const MapCommands::OldLines> MapCommands::OldLinesOf(const std::
       return shine[(static_cast<size_t>(y) * static_cast<size_t>(second.width) + static_cast<size_t>(x)) * 4 + static_cast<size_t>(channel)];
     };
     const bool inColor = !old->lods.empty() && old->lods[0].faction == 3;
+    std::vector<uint8_t> bands, fields;  // (a Seraphim's: its lines by the army's colour; the grain of its metal stays)
+    int band = 0;
+    if (inColor) {
+      std::vector<uint8_t> own(all);
+      for (size_t i = 0; i < all; ++i) own[i] = rgba[i * 4 + 3];
+      band = width > 0 ? std::clamp(width, 1, 6) : w >= 2048 ? 6 : w >= 1024 ? 4 : w >= 512 ? 3 : 2;
+      BandsOf(own, w, h, band, &bands, &fields), lines = bands;
+      const std::vector<float> near = Spread(std::vector<float>(bands.begin(), bands.end()), w, h, 2, true);  // (their faint glow, spilt a pixel or two over their sides)
+      for (size_t i = 0; i < all; ++i) lines[i] = bands[i] || (near[i] > 0 && shineAt(i, 2) > 16 && !fields[i]);
+    }
+    std::vector<uint8_t> shines(all);
+    for (size_t i = 0; i < all; ++i) shines[i] = shineAt(i, 2) > (inColor ? 60 : 8);
+    if (inColor) {  // (its lines glow a little themselves: a lamp is an area)
+      const std::vector<float> round = Crowd(shines, w, h, reach * 2);
+      for (size_t i = 0; i < all; ++i) shines[i] = shines[i] && round[i] > 0.7f;
+    }
     std::vector<float> lamp(all), army(all);
     std::vector<uint8_t> marked(all);
     for (size_t i = 0; i < all; ++i) {
       const uint8_t* c = &rgba[i * 4];
       const int most = std::max({c[0], c[1], c[2]}), least = std::min({c[0], c[1], c[2]});
-      lamp[i] = shineAt(i, 2) > 8 || most > 200 ? 1.0f : 0.0f;
+      lamp[i] = shines[i] || most > 200 ? 1.0f : 0.0f;
       marked[i] = most - least > 48 && c[2] < most - 24;  // (yellow, red, orange; not the blue of steel)
       army[i] = (inColor ? c[3] : shineAt(i, 3)) > 24 ? 1.0f : 0.0f;
     }
@@ -760,11 +964,17 @@ std::shared_ptr<const MapCommands::OldLines> MapCommands::OldLinesOf(const std::
           for (int dx = -1; dx <= 1; ++dx) thick[at + static_cast<size_t>(dy * w + dx)] = 1;
       }
     const std::vector<float> stays = vent;
+    struct Bar {
+      double x, y, ux, uy, along, across;
+      std::vector<size_t> pixels;
+    };
+    std::vector<Bar> bars;  // (the thick parts that are straight and slim)
     for (size_t first = 0; first < all; ++first) {
       if (thick[first] != 1) continue;
       part.assign(1, first), thick[first] = 2;
       int x0 = w, x1 = 0, y0 = h, y1 = 0;
       size_t kept = 0;
+      double sx = 0, sy = 0, xx = 0, yy = 0, xy = 0;
       auto around = [&](size_t i, auto&& each) {
         const int x = static_cast<int>(i % static_cast<size_t>(w)), y = static_cast<int>(i / static_cast<size_t>(w));
         for (int b = std::max(y - 1, 0); b <= std::min(y + 1, h - 1); ++b)
@@ -774,25 +984,110 @@ std::shared_ptr<const MapCommands::OldLines> MapCommands::OldLinesOf(const std::
         const int x = static_cast<int>(part[k] % static_cast<size_t>(w)), y = static_cast<int>(part[k] / static_cast<size_t>(w));
         x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
         kept += stays[part[k]] > 0;
+        sx += x, sy += y, xx += double(x) * x, yy += double(y) * y, xy += double(x) * y;
         around(part[k], [&](size_t to) {
           if (thick[to] == 1) thick[to] = 2, part.push_back(to);
         });
       }
+      const double n = static_cast<double>(part.size()), a = xx / n - sx * sx / n / n, c = yy / n - sy * sy / n / n, b = xy / n - sx * sy / n / n, turn = 0.5 * std::atan2(2 * b, a - c);
+      const double middle = (a + c) / 2, off = std::sqrt((a - c) * (a - c) / 4 + b * b), along = std::sqrt(12 * std::max(middle + off, 1.0 / 12)), across = std::sqrt(12 * std::max(middle - off, 1.0 / 12));
+      if (along >= reach * 3 && along < reach * 40 && across < along * 0.45) bars.push_back({sx / n, sy / n, std::cos(turn), std::sin(turn), along, across, part});
       if (kept * 10 < part.size() * 3 || std::max(x1 - x0, y1 - y0) + 1 >= reach * 20) continue;
       for (const size_t i : part)
         around(i, [&](size_t to) {
           if (lines[to]) vent[to] = 1;
         });
     }
+    // four and more equal thick bars side by side (a track's ribs), also where thin lines join them
+    for (const Bar& a : bars) {
+      int mates = 0;
+      for (const Bar& b : bars) {
+        const double dx = b.x - a.x, dy = b.y - a.y, near = a.along * 2.2 + reach * 4;
+        if (&a == &b || std::abs(dx) > near || std::abs(dy) > near || std::abs(a.ux * b.ux + a.uy * b.uy) < 0.96) continue;
+        if (b.along < a.along * 0.75 || b.along > a.along * 1.34 || b.across < a.across * 0.6 || b.across > a.across * 1.67) continue;
+        mates += std::abs(dx * a.ux + dy * a.uy) < a.along * 0.2;
+      }
+      if (mates < 3) continue;
+      for (const size_t i : a.pixels) {
+        const int x = static_cast<int>(i % static_cast<size_t>(w)), y = static_cast<int>(i / static_cast<size_t>(w));
+        for (int d = std::max(y - 1, 0); d <= std::min(y + 1, h - 1); ++d)
+          for (int e = std::max(x - 1, 0); e <= std::min(x + 1, w - 1); ++e)
+            if (const size_t to = static_cast<size_t>(d) * static_cast<size_t>(w) + static_cast<size_t>(e); lines[to]) vent[to] = 1;
+      }
+    }
+    if (inColor) std::fill(vent.begin(), vent.end(), 0.0f);
+    else KeepSlats(lines, w, h, reach, &vent), WholeParts(lines, w, h, reach, &vent);
     std::vector<float> f(all);
     for (size_t i = 0; i < all; ++i) f[i] = !lines[i] ? 0.0f : vent[i] > 0 ? 1.0f : 2.0f;
     f = Spread(f, w, h, 1, true);
     made->mask.resize(all), made->side.resize(all);
     for (size_t i = 0; i < all; ++i) {
       made->mask[i] = lamp[i] > 0 || marking[i] > 0 ? 0 : f[i] > 1 ? 255 : f[i] > 0 ? 128 : 0;
-      made->side[i] = army[i] > 0 ? 255 : 0;
+      made->side[i] = (inColor ? fields[i] > 0 : army[i] > 0) ? 255 : 0;
     }
-    made->reach = reach;
+    // [generate] what a made line keeps off: the lamps, and what stays of the strokes where it stands out from its plate (not a circuit's grey on grey)
+    std::vector<float> plain(all);
+    for (size_t i = 0; i < all; ++i) plain[i] = (rgba[i * 4] * 0.299f + rgba[i * 4 + 1] * 0.587f + rgba[i * 4 + 2] * 0.114f) / 255;
+    const std::vector<float> closed = Spread(Spread(plain, w, h, reach + 1, true), w, h, reach + 1, false);
+    made->marks.resize(all);
+    std::vector<float> pale(inColor ? all : 0);  // (glass, pale inlays and treads between a Seraphim's dark metal)
+    if (inColor) {
+      auto bright = [&](size_t i) { return std::max({rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]}); };
+      std::array<size_t, 256> many{};
+      for (size_t i = 0; i < all; ++i) ++many[bright(i)];
+      int middle = 0;
+      for (size_t n = many[0]; n * 2 < all && middle < 255;) n += many[static_cast<size_t>(++middle)];
+      for (size_t i = 0; i < all; ++i) pale[i] = bright(i) > std::max(75, middle * 4) ? 1.0f : 0.0f;
+    }
+    if (inColor) pale = Spread(Spread(pale, w, h, reach * 5, true), w, h, reach * 4, false);
+    for (size_t i = 0; i < all; ++i) made->marks[i] = ((inColor ? shines[i] > 0 : shineAt(i, 2) > 60) || (inColor && pale[i] > 0) || (lines[i] && vent[i] > 0 && closed[i] - plain[i] > 0.12f) || (inColor && fields[i])) ? 1 : 0;
+    std::vector<uint8_t> met(all, 0);
+    for (size_t first = 0; first < all; ++first) {  // (a speck is no mark)
+      if (!made->marks[first] || met[first]) continue;
+      part.assign(1, first), met[first] = 1;
+      for (size_t k = 0; k < part.size(); ++k) {
+        const int x = static_cast<int>(part[k] % static_cast<size_t>(w)), y = static_cast<int>(part[k] / static_cast<size_t>(w));
+        for (int b = std::max(y - 1, 0); b <= std::min(y + 1, h - 1); ++b)
+          for (int a = std::max(x - 1, 0); a <= std::min(x + 1, w - 1); ++a)
+            if (const size_t to = static_cast<size_t>(b) * static_cast<size_t>(w) + static_cast<size_t>(a); made->marks[to] && !met[to]) met[to] = 1, part.push_back(to);
+      }
+      if (part.size() < static_cast<size_t>(reach * reach * 3))
+        for (const size_t i : part) made->marks[i] = 0;
+    }
+    if (!old->lods.empty() && old->lods[0].faction == 1) {
+      // the painted colour fields: the army's colour, light plates, dark works; a small one counts to what is round it
+      std::vector<uint8_t>& field = made->field;
+      field.resize(all);
+      std::array<std::vector<float>, 3> share;
+      for (uint8_t k = 0; k < 3; ++k) {
+        std::vector<uint8_t> of(all);
+        for (size_t i = 0; i < all; ++i) of[i] = (army[i] > 0 ? 2 : closed[i] > 0.28f ? 1 : 0) == k;
+        share[k] = Crowd(of, w, h, reach);
+      }
+      for (size_t i = 0; i < all; ++i) field[i] = share[2][i] >= share[1][i] && share[2][i] >= share[0][i] ? 2 : share[1][i] >= share[0][i] ? 1 : 0;
+      for (uint8_t k = 0; k < 3; ++k) {
+        std::fill(met.begin(), met.end(), uint8_t(0));
+        for (size_t first = 0; first < all; ++first) {
+          if (field[first] != k || met[first]) continue;
+          part.assign(1, first), met[first] = 1;
+          std::array<size_t, 3> round{};
+          for (size_t n = 0; n < part.size(); ++n) {
+            const int x = static_cast<int>(part[n] % static_cast<size_t>(w)), y = static_cast<int>(part[n] / static_cast<size_t>(w));
+            for (const auto& [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+              if (x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h) continue;
+              const size_t to = static_cast<size_t>(y + dy) * static_cast<size_t>(w) + static_cast<size_t>(x + dx);
+              if (field[to] != k) ++round[field[to]];
+              else if (!met[to]) met[to] = 1, part.push_back(to);
+            }
+          }
+          if (part.size() >= static_cast<size_t>(reach * reach * 25)) continue;
+          const uint8_t to = static_cast<uint8_t>(std::max_element(round.begin(), round.end()) - round.begin());
+          if (round[to])
+            for (const size_t i : part) field[i] = to;
+        }
+      }
+    }
+    made->reach = std::max(reach, band + 1);
   }
   oldLines_[unit] = made;
   return made;
