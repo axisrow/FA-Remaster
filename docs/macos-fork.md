@@ -124,6 +124,13 @@ right after `save`, and it and `dialog` want what the lab's suite puts beside th
 `damaged.SCFASaveGame` (the quick save with one byte changed) and a folder named `In The Way.SCFASaveGame`. With
 `--prefs` they lie in `<that folder>/savegames/<the profile's name>/`.
 
+The same day, on the build of the start made once only (`15df6d95`): `save`, `load` and `blocked` with
+`MOHO64UI_SAVES=taken` passed again, and `blocked` passed with `MOHO64_MACOS_ONCE_MORE=1` in the environment, by the
+other reason (one process of the program where a usual start has two, and the message on stderr). `moho64` did the
+same in a usual start and with the variable, for Apple Silicon and under Rosetta: `--check-lua` 8,002 scripts, 0
+failed each time. Under Rosetta the second start is made too and stands at its linked addresses, some seconds after
+the first: that is how long Rosetta takes to start a program.
+
 ## Not working, or not checked
 
 - **The world is white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
@@ -135,3 +142,8 @@ right after `save`, and it and `dialog` want what the lab's suite puts beside th
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
 - **A game to its end**: the checks saw one to its 40th second.
+- **A save made before a restart of the Mac** has not been loaded. The audit, the saved games' safety net
+  (`MOHO64_SAVE_AUDIT`, `docs/save-load.md`), is built on Windows only, so the block has not been read through on a
+  Mac. And on a Mac the C++ library is the system's own, outside the program, where no start puts it: a pointer of a
+  saved game into it may be another's after a restart. What was looked at (`bps_.fileExists`, `DeferAction`) holds
+  lambdas, whose tables are in the program.
