@@ -98,9 +98,16 @@ wanting on a Mac. This fork adds them; the parent's text stands as it is, with l
    starts itself again without it, waits for that one and ends with its status. The file of a saved game holds the
    address of a function of the program, and the saved memory holds pointers into its code, so the program that
    reads the file has to stand where the one that wrote it stood. Without this the same program refused the game it
-   had saved ("it was saved by another build of the program").
+   had saved ("it was saved by another build of the program"). It is started again once only: the flag is the
+   system's own and in no public header, so another macOS, the Rosetta build or a debugger may not keep it. The first
+   process puts `MOHO64_MACOS_ONCE_MORE` in the second's environment, and a process that has the variable and is
+   shifted still goes on without starting a third, saying so on stderr. The variable set beforehand switches the
+   second start off, as under a debugger.
 
-`ui/app/game_session.cpp` no longer says on a Mac that saving does not work there: its reason is the engine's own.
+`ui/app/game_session.cpp` no longer says on a Mac that saving does not work there: its reason is the engine's own, and
+one of this fork's where the start is shifted (the process that was not started again, or could not be). No later
+start would read a game saved there, so the Esc menu's Save is greyed with the reason, as where the block of memory
+is taken.
 
 A saved game is read by the same build on the same Mac only (the file is sealed with the install's key and holds
 the program's hash), as on Windows. To see it work, on a copy of the preferences (`--prefs`; the language `EN`, where

@@ -67,6 +67,10 @@
 #include "user/user_state.h"
 #include "sound/sound_system.h"
 
+#if defined(__APPLE__)  // (this fork: false where this start lies at a random address; src/app/start_macos.cpp)
+bool moho_macos_code_at_linked_addresses();
+#endif
+
 namespace moho::ui {
 
 // The commit this program was built from (build_ui.py writes it into the build folder's build_commit.cpp).
@@ -2464,6 +2468,7 @@ std::string GameSession::SaveBlocked() const {
   if (!SavesOn()) return "Saving is switched off for this start (MOHO64UI_SAVES).";
   if (!sim_ || !last_ || play_ || net_) return "There is no game here that can be saved.";
 #if defined(__APPLE__)  // (this fork: on a Mac a game lies in the block as elsewhere, src/app/new_delete_macos.cpp)
+  if (!moho_macos_code_at_linked_addresses()) return "This start of FA Remastered lies at a random address in memory, and a game saved in it could not be read again.";
   if (!CanSaveGame(*sim_)) return "The memory a saved game needs was not free when this game started. Start FA Remastered again to save your next game.";
 #else
 #if defined(__APPLE__)
