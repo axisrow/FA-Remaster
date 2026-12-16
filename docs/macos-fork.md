@@ -7,7 +7,7 @@ meets no conflict. The four changes that make the program build and run on a Mac
 `std::numeric_limits` in place of `FLT_MAX` and `FLT_EPSILON` in two files of the renderer; the `-mcpu=x86_64_v2`
 flag only where the target is x86-64; operator new and delete not replaced on Apple; and a character a face has
 not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file,
-the launcher and one line of the README.
+the launcher, one line of the README, and the lines that make a saved game work on a Mac (below).
 
 ## What ran on a Mac
 
@@ -20,7 +20,7 @@ The machine: Apple Silicon (an M5 Pro), macOS 27.0.1; the game's files are FAF's
 - The game with its interface (`moho64ui`) ran on 11 December 2026: its window opened and drew the main menu,
   and its font test (`ui/tests/font_fallback.lua`) passed; the map behind the menu was loaded (the log counts its
   5,182 objects). A game has been played on it since, with sound and in Russian (the parent's README gives the
-  report). Saving a game does not work on a Mac yet.
+  report), and since 16 December 2026 a game is saved and loaded there too (below).
 
 ## Building on a Mac
 
@@ -31,7 +31,9 @@ CMake and pkg-config are not on that Mac, so the repository's own scripts are us
     /tmp/fa-venv/bin/python tools/build_zig.py --out build-zig-arm
     /tmp/fa-venv/bin/python ui/build_ui.py --sdl-lib /opt/homebrew/opt/sdl3/lib --out build-ui-arm
 
-`ziglang` 0.17.1 was used (the parent's README names 0.16.0 for its Linux line). `--sdl-lib` says where Homebrew's
+`ziglang` 0.17.1 was used (the parent's README names 0.16.0 for its Linux line). macOS clears `/tmp` of what was
+not used for three days, and the package went that way on 16 December 2026, its folder left behind:
+`/tmp/fa-venv/bin/pip install --force-reinstall ziglang==0.17.1` brings it back. `--sdl-lib` says where Homebrew's
 SDL 3 is, which pkg-config would tell the script on a machine that has it. Homebrew's `sdl3`, `vulkan-loader` and
 `molten-vk` are what the game needed on 11 December 2026. The simulation builds for Rosetta as well
 (`--target x86_64-macos --out build-zig-x64`), and that program starts.
@@ -69,21 +71,60 @@ for one).
   ui/tests/font_fallback.lua --frames 8 --log out.log -- /fontfiles` — 7 checks, 0 failed. The pixel checks are made
   only behind `/fontfiles`: they hold where the program draws the font files itself, a Mac among those places.
 - The window: `build-ui-arm/moho64ui --init <init.lua> --window --frames 300 --screenshot menu.png --log out.log` —
-  the menu in Russian, the log saying `Vulkan on Apple M5` and ending with `closed in order`.
+  the menu in Russian, the log saying `Vulkan on Apple M5` and ending with `closed in order`. (`--screenshot` draws the
+  interface alone, without the world; a picture of the screen, `screencapture -x`, is what shows the world.)
+- A game: `--stage setup --session <a game's configuration> --game-lua ui/tests/ai_game.lua --window`. No such file is
+  in the repository; one is made by running `ui/tests/lobby_slots.lua` (the lobby driven as a player drives it, up to
+  Launch Game) without a window, with `--session-out <file>`, `--maps ui/tests/maps` and `--frames 900 --no-world`: 0
+  failed on 16 December 2026 with the English copy of the preferences. On the Russian interface that test stops at
+  English captions (seven checks), the game being well. In the file `ScenarioFile` can name another map.
 
 The same day, over the tree of the parent's `main` at `45d29fda` merged into the fork, both builds were made
-again: `moho64` 126 of 126 objects, `moho64ui` 308 of 308.
+again: `moho64` 126 of 126 objects, `moho64ui` 308 of 308 (128 and 310 with the two files of this fork below).
+
+## Saving a game on a Mac
+
+A saved game is the game's own block of memory written to a file (`docs/save-load.md`), so three things were
+wanting on a Mac. This fork adds them; the parent's text stands as it is, with lines added only.
+
+1. `core/sim_heap.cpp`, `Open()`: the block is mapped at its address without `MAP_FIXED_NOREPLACE`, a flag Linux has
+   and macOS refuses (`EINVAL`; the engine's code gives `0x100000` in its place). The address itself,
+   `0x200000000000`, a Mac gives as it is.
+2. `src/app/new_delete_macos.cpp`: operator new and delete for a Mac, compiled beside the engine's `new_delete.cpp`,
+   which stays nothing on Apple. Where a thread works in the block, new takes its memory there, as in the engine's
+   file; elsewhere it is `malloc`, not mimalloc, because macOS's own code gives back by `free()` what it took by
+   `new` (that is what ended the first window in abort() on 11 December).
+3. `src/app/start_macos.cpp`: a program that finds itself loaded at a random offset (as macOS loads every program)
+   starts itself again without it, waits for that one and ends with its status. The file of a saved game holds the
+   address of a function of the program, and the saved memory holds pointers into its code, so the program that
+   reads the file has to stand where the one that wrote it stood. Without this the same program refused the game it
+   had saved ("it was saved by another build of the program").
+
+`ui/app/game_session.cpp` no longer says on a Mac that saving does not work there: its reason is the engine's own.
+
+A saved game is read by the same build on the same Mac only (the file is sealed with the install's key and holds
+the program's hash), as on Windows. To see it work, on a copy of the preferences (`--prefs`; the language `EN`, where
+a test compares English words), after the fashion of 30 game seconds:
+
+    moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
+             --game-lua ui/tests/saved_game.lua --frames 200000 --log save.log -- /savecase save
+    moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/saved_game.lua \
+             --game-lua ui/tests/saved_game.lua --frames 200000 --log load.log -- /savecase load
+
+On 16 December 2026 the five cases of that test passed on an M5 Pro: `save` (33.9 MB, half a second), `load`,
+`ingame`, `dialog` and `blocked` (which needs `MOHO64UI_SAVES=taken`), each `TEST done: 0 failed`. `ingame` runs
+right after `save`, and it and `dialog` want what the lab's suite puts beside the saved games: a file
+`damaged.SCFASaveGame` (the quick save with one byte changed) and a folder named `In The Way.SCFASaveGame`. With
+`--prefs` they lie in `<that folder>/savegames/<the profile's name>/`.
 
 ## Not working, or not checked
 
-- **Saving a game** does not work on a Mac: without the replaced new and delete the simulation's objects do not
-  go into the game's own block of memory, and a game started there logs "the game's block of memory is taken: this
-  game cannot be saved". The parent's maintainer will see to it in a port of his own; until then the Esc menu says
-  "Saving a game does not work on a Mac yet."
+- **The world is white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
+  lens on: the parent mended that on 13 December 2026 (`cb5a34b1`: the bloom read another picture's alpha), after
+  this fork's last sync. Until a sync brings it in, that is what a game looks like there.
 - **The menu is on a black ground**: since the parent's newer commits its flight goes over
   `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps (the log's warning says so).
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
-- **The save message** was read in the code. No game is started by a script on a Mac: the parent's test of it
-  needs a session file that is not in the repository.
+- **A game to its end**: the checks saw one to its 40th second.

@@ -200,6 +200,9 @@ def main():
     # The engine's operator new and delete (mimalloc, and the game's own block of memory: a saved game needs every object
     # of the simulation in it, docs/save-load.md)
     add(os.path.join(ROOT, "src", "app", "new_delete.cpp"), cxxflags + mi_inc + ["-DMOHO64_MIMALLOC=1"], True)
+    if sys.platform == "darwin":  # (this fork: on a Mac the operators are this file's own, with the C runtime's heap, and a program starts once more with its code at its linked addresses)
+        for name in ("new_delete_macos", "start_macos"):
+            add(os.path.join(ROOT, "src", "app", name + ".cpp"), cxxflags, True)
     if a.tracy:  # Tracy's client, unchanged (third_party/tracy), once
         add(os.path.join(ROOT, "third_party", "tracy", "TracyClient.cpp"), ["-std=c++20", "-w"], True)
     for f in sorted(glob.glob(os.path.join(UI, "**", "*.cpp"), recursive=True)):

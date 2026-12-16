@@ -258,6 +258,15 @@ bool Open() {
 #ifdef _WIN32
   if (VirtualAlloc(want, kReserve, MEM_RESERVE, PAGE_READWRITE) != want) return false;
 #else
+#if defined(__APPLE__)
+  // (this fork, a Mac: Darwin has no MAP_FIXED_NOREPLACE and refuses its 0x100000; the address is a hint that a free
+  // range gets — 0x200000000000 is one on an M5 Pro, 2026-12-16 — and a range somewhere else is not taken)
+  void* got = mmap(want, kReserve, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (got != want) {
+    if (got != MAP_FAILED) munmap(got, kReserve);
+    return false;
+  }
+#else
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
@@ -266,6 +275,7 @@ bool Open() {
     if (got != MAP_FAILED) munmap(got, kReserve);
     return false;
   }
+#endif
 #endif
   const size_t head = (kTableAt + kTableSize + kSpan - 1) / kSpan * kSpan;
   if (!Commit(kBase, head)) {

@@ -2463,11 +2463,15 @@ bool GameSession::SavesOn() {
 std::string GameSession::SaveBlocked() const {
   if (!SavesOn()) return "Saving is switched off for this start (MOHO64UI_SAVES).";
   if (!sim_ || !last_ || play_ || net_) return "There is no game here that can be saved.";
+#if defined(__APPLE__)  // (this fork: on a Mac a game lies in the block as elsewhere, src/app/new_delete_macos.cpp)
+  if (!CanSaveGame(*sim_)) return "The memory a saved game needs was not free when this game started. Start FA Remastered again to save your next game.";
+#else
 #if defined(__APPLE__)
   // (the simulation's own memory is off there, so no start of the program would help: the engine, 2026-12-11)
   if (!CanSaveGame(*sim_)) return "Saving a game does not work on a Mac yet.";
 #else
   if (!CanSaveGame(*sim_)) return "The memory a saved game needs was not free when this game started. Start FA Remastered again to save your next game.";
+#endif
 #endif
   return {};
 }
