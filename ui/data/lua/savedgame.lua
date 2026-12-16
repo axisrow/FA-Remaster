@@ -22,6 +22,7 @@ function Collect()
         local left = timer.left - (GameTick() - timer.at) / 10
         if left > 0 then state.timer = left end
     end
+    do local ok, why = pcall(function() import('/moho64ui/lua/savedscreen.lua').Collect(state) end) if not ok then WARN("moho64ui: the screen is not in the save: " .. tostring(why)) end end  -- (this fork: savedscreen.lua)
     return rawget(_G, 'moho64ui_keptSync') or {}, state
 end
 
@@ -91,6 +92,7 @@ function Restore(state)
     camera = state.camera
     RestoreCamera()
     if state.timer then import('/lua/ui/game/timer.lua').SetTimer(state.timer) end
+    do local ok, why = pcall(function() import('/moho64ui/lua/savedscreen.lua').Restore(state.screen) end) if not ok then WARN("moho64ui: the screen did not come back: " .. tostring(why)) end end  -- (this fork: savedscreen.lua)
     ForkThread(function()
         -- (the units are known to the interface from the first beat on)
         WaitSeconds(0.5)

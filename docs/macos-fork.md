@@ -7,7 +7,8 @@ meets no conflict. The four changes that make the program build and run on a Mac
 `std::numeric_limits` in place of `FLT_MAX` and `FLT_EPSILON` in two files of the renderer; the `-mcpu=x86_64_v2`
 flag only where the target is x86-64; operator new and delete not replaced on Apple; and a character a face has
 not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file,
-the launcher, one line of the README, and the lines that make a saved game work on a Mac (below).
+the launcher, one line of the README, the lines that make a saved game work on a Mac (below), and the lines that bring
+the screen back after a load (below).
 
 ## What ran on a Mac
 
@@ -131,11 +132,50 @@ same in a usual start and with the variable, for Apple Silicon and under Rosetta
 failed each time. Under Rosetta the second start is made too and stands at its linked addresses, some seconds after
 the first: that is how long Rosetta takes to start a program.
 
+## The screen after a load
+
+The engine's saved game keeps the camera and the control groups and leaves the rest of the screen (`docs/ui-saveload.md`:
+"Lost and not needed: the current selection, as in the original"). This fork keeps the screen too. `ui/data/lua/savedscreen.lua`
+is this fork's own file; the engine's `ui/data/lua/savedgame.lua` has two lines added, each calling it inside a `pcall`, so
+that neither a save nor a load can be broken by it.
+
+What comes back after a load: the units selected; the command mode with its data (a build order chosen, and the like) and
+the build mode; the construction panel's view (the build view, the attached units or the enhancements), its tab and its
+scroll; every panel as it was, collapsed or shown (the menu bar, the multi-function panel, the economy panel, the score
+panel, the avatars, the control groups, the objectives); the minimap; the idle list that was open; the split map; the
+reclaim labels; the interface hidden; the game's speed; and the chat window with its recipient, its pin and its log.
+
+What does not come back: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the
+load); what belongs to the pointer (the unit card under it, the ghost of a building being placed); the objectives' and the
+transmissions' logs; and, with the interface hidden at the save, which of the panels under it were collapsed (the game
+keeps no such state then either).
+
+All of it is put back at the end of the interface's opening animations, in the first `HideGameUI('off')` after the load: while
+the interface is hidden a new selection builds no orders and no construction panel, and those animations show every panel.
+`/noscreen 1` after `--` makes a save without the screen; a save that has none is loaded with nothing put back.
+
+Checked on 17 December 2026 in the game's window, by a script that reads seventeen values of the screen before the save
+and after the load and compares them: over a running game and from the main menu, with the interface shown and with it
+hidden, none different. Not checked: several kinds of units selected with a factory among them (the check's game had a
+commander alone), so the build view's tabs (T1 to T4, the templates) and the scroll were put back only as they already
+were; and the objectives panel, which that game has none of.
+
+### The minimap's frame
+
+`render/world_picture.cpp`, lines added in `DrawMinimap`: ten lines of this fork in the parent's file. With any unit in a
+control group, the main view asks the picture for the life bars' anchors while the interface is drawn (it writes the unit's
+sets under its bars), which begins the frame the host's drawing was to draw; the minimap's own frame, wanted in the same
+pass whenever its ground is drawn anew, found the device in that frame and began a second one. On the Vulkan device that
+second frame waits for a fence nothing signals: the game stands still. Seen as the first drawing of the minimap after the
+load of a save that has a control group (four seconds after the screen came); in a game that goes on the same drawing
+comes as the hour changes. The frame that was begun is ended unseen first, as `TakePhoto` does. With those lines a game
+with a control group and its minimap shown ran on from its 13th to its 53rd second, and the loads above passed.
+
 ## Not working, or not checked
 
-- **The world is white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
+- **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
   lens on: the parent mended that on 13 December 2026 (`cb5a34b1`: the bloom read another picture's alpha), after
-  this fork's last sync. Until a sync brings it in, that is what a game looks like there.
+  this fork's last sync; the sync of 16 December 2026 brought the mend in, and the land is drawn since.
 - **The menu is on a black ground**: since the parent's newer commits its flight goes over
   `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps (the log's warning says so).
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
