@@ -8,8 +8,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>  // [beside]
 
 #include "core/vfs.h"
+#include "cpu_times.h"
 #include "dds.h"
 #include "scmap.h"  // [lightshade] (the map's heights)
 #include "volfx_log.h"  // (MOHO64_DEBUG_VOLFX)
@@ -332,7 +334,7 @@ void Lights::MakeTables(const std::function<void(const TableJob&, std::vector<fl
       job.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     }
   };
-  if (tableThreads == 1 || count < 2) {
+  if (tableThreads == 1 || count < 2 || alone_) {  // ([beside] alone_: the pool is the frames' thread's)
     for (size_t i = 0; i < count; ++i) make(i);
     return;
   }
@@ -345,6 +347,21 @@ void Lights::MakeTables(const std::function<void(const TableJob&, std::vector<fl
     } here(fp);
     make(static_cast<size_t>(k));
   });
+  // (checks) each again by this thread alone, from the same inputs, against what the pool made
+  static const bool check = std::getenv("MOHO64_DEBUG_TABLECHECK") != nullptr;
+  if (!check) return;
+  std::vector<float> made;
+  for (size_t i = 0; i < count; ++i) {
+    if (later[i]) continue;
+    Shade& s = shades_[tableJobs_[i].table];
+    std::vector<float>& lines = tableJobs_[i].hull ? s.hullLines : s.lines;
+    made = lines;
+    std::fill(lines.begin() + 4, lines.end(), -12345.0f);  // (the rows after the first: what is not written shows)
+    make(i);
+    ++tablesChecked;
+    if (made.size() != lines.size() || std::memcmp(made.data(), lines.data(), lines.size() * sizeof(float)) != 0) ++tablesDiffer;
+    lines = made;  // (the pool's own stays: a fault would show in the picture and in the buffer's hash too)
+  }
 }
 
 // [tablethreads] (checks) FNV-1a over the buffer's floats as bits
@@ -358,7 +375,66 @@ uint64_t Lights::BufferHash() const {
   return h ^ rows_.size();
 }
 
+namespace {
+template <class... T>
+std::tuple<T...> Values(const std::tuple<T&...>& of) {
+  return of;
+}
+}  // namespace
+
+// [beside] (checks) all that Sums changes but how long it took
+auto Lights::SumsState() {
+  return std::tie(flashes_, lights_, count, shaded, shadeMade, shadeLeftOut, rows_, cellCount_, cellFirst_, indices_, cellStep_, merged, mergedMost, leftOut, shades_,
+                  shadeBuild_, shadeHeights_, shadeMadeAll, shadedMost, shadeLeftOutMost, hullTables, hullTablesMost, hullMadeAll, hullFirst_, hullItems_, shadowCount_,
+                  grid_, gridSize_);
+}
+
+void Lights::BuildAhead() {
+  static const bool check = std::getenv("MOHO64_DEBUG_LIGHTSAHEAD") != nullptr;
+  if (check) {  // (the sums here first, as Build alone does them; what they leave kept, everything set back, then beside)
+    const auto was = Values(SumsState());
+    sumsWas_ = std::make_shared<decltype(Values(SumsState()))>(was);
+    Sums();
+    sumsOld_ = std::make_shared<decltype(Values(SumsState()))>(Values(SumsState()));
+    SumsState() = was;
+  }
+  ahead_ = alone_ = true;
+  beside_.Start([this] { Sums(); });
+}
+
 void Lights::Build(View* view) {
+  if (ahead_) {
+    CpuTimes::Part("lights: waited for");
+    if (beside_.Wait()) ++aheadMine_;
+    ahead_ = alone_ = false;
+    ++aheadBuilds_;
+    if (sumsOld_) {
+      using State = decltype(Values(SumsState()));
+      const State& old = *static_cast<const State*>(sumsOld_.get());
+      bool same = Values(SumsState()) == old;
+      // (and once more now: what the frame did meanwhile must have changed nothing the sums read, though the thread beside
+      // was most likely done before it did)
+      SumsState() = *static_cast<const State*>(sumsWas_.get());
+      Sums();
+      same = same && Values(SumsState()) == old;
+      sumsWas_.reset();
+      if (!same && ++aheadDiffer_ <= 20) printf("LIGHTSAHEAD differs: build %llu\n", static_cast<unsigned long long>(aheadBuilds_));
+      if (++aheadChecked_ % 200 == 0)
+        printf("LIGHTSAHEAD %llu builds both ways (%llu of them taken by the frames' thread), %d lights in the last, %llu differ\n",
+               static_cast<unsigned long long>(aheadChecked_), static_cast<unsigned long long>(aheadMine_), count, static_cast<unsigned long long>(aheadDiffer_));
+      sumsOld_.reset();
+    }
+  } else {
+    Sums();
+  }
+  CpuTimes::Part("lights: written for the card");
+  device_->UpdateBuffer(buffer_, rows_.data(), static_cast<uint32_t>(rows_.size() * sizeof(float)));
+  std::memcpy(view->constants.lightGrid, grid_.data(), sizeof grid_);
+  std::memcpy(view->constants.lightGridSize, gridSize_.data(), sizeof gridSize_);
+}
+
+void Lights::Sums() {
+  CpuTimes::Part("lights: laid in the grid, crowds merged");
   tableJobs_.clear();  // [tablethreads] (no job outlives the Build that chose it)
   // the flashes alive now, each in its ramp's colour of the moment
   flashes_.erase(std::remove_if(flashes_.begin(), flashes_.end(), [&](const FlashLight& f) { return now_ - f.born >= static_cast<double>(f.seconds); }),
@@ -374,16 +450,14 @@ void Lights::Build(View* view) {
   }
   count = static_cast<int>(lights_.size());
   shaded = shadeMade = shadeLeftOut = 0;  // [lightshade]
-  ViewConstants& c = view->constants;
-  for (float& v : c.lightGrid) v = 0;
-  for (float& v : c.lightGridSize) v = 0;
+  for (float& v : grid_) v = 0;
+  for (float& v : gridSize_) v = 0;
   if (shadowCount_ == 0)
     for (Light& l : lights_) l.shadow = -1;
 
   rows_.clear();
   if (lights_.empty()) {
     rows_.assign(4, 0.0f);  // the shaders' buffer is never left unset
-    device_->UpdateBuffer(buffer_, rows_.data(), static_cast<uint32_t>(rows_.size() * sizeof(float)));
     return;
   }
   // the grid covers the ground all the lights reach, in squares no smaller than kSmallestCell (lay: laid over the lights
@@ -580,6 +654,7 @@ void Lights::Build(View* view) {
     bool hull = false;  // [hullshade] (its second table goes into the buffer too)
   };
   std::vector<Shaded> shadedNow;
+  CpuTimes::Part("lights: ground tables");
   if (shade && ground && !ground->heights.empty()) {
     ++shadeBuild_;
     if (shadeHeights_ != ground->heights.data()) {  // (another map opened)
@@ -823,6 +898,7 @@ void Lights::Build(View* view) {
   const size_t firstList = cells, firstLight = cells + listRows, firstMatrix = firstLight + lights_.size() * 4;
   const size_t firstTable = firstMatrix + static_cast<size_t>(shadowCount_) * 4;
   size_t tableRows = 0;
+  CpuTimes::Part("lights: written for the card");
   for (const Shaded& s : shadedNow) tableRows += ShadeRows(s.cells) * (s.hull ? 2 : 1);  // ([hullshade] and the second tables)
   rows_.assign((firstTable + tableRows) * 4, 0.0f);
   for (size_t i = 0; i < cells; ++i) {
@@ -872,15 +948,14 @@ void Lights::Build(View* view) {
     }
   }
   shadowCount_ = 0;  // (placed anew every frame, or not at all)
-  device_->UpdateBuffer(buffer_, rows_.data(), static_cast<uint32_t>(rows_.size() * sizeof(float)));
-  c.lightGrid[0] = x0;
-  c.lightGrid[1] = z0;
-  c.lightGrid[2] = 1 / cell;
-  c.lightGrid[3] = 1;
-  c.lightGridSize[0] = static_cast<float>(cols);
-  c.lightGridSize[1] = static_cast<float>(rows);
-  c.lightGridSize[2] = static_cast<float>(firstLight);
-  c.lightGridSize[3] = static_cast<float>(firstMatrix);
+  grid_[0] = x0;
+  grid_[1] = z0;
+  grid_[2] = 1 / cell;
+  grid_[3] = 1;
+  gridSize_[0] = static_cast<float>(cols);
+  gridSize_[1] = static_cast<float>(rows);
+  gridSize_[2] = static_cast<float>(firstLight);
+  gridSize_[3] = static_cast<float>(firstMatrix);
 }
 
 void Lights::Bind() { device_->SetShaderBuffer(buffer_, 1); }

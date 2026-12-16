@@ -270,6 +270,7 @@ void PathGrid::ApplyTerrainChanges() const {
 }
 
 void Navigation::TerrainChanged(int vx0, int vz0, int vx1, int vz1) {
+  ++fitStamp_;
   if (!map_) return;
   for (auto& [key, g] : grids_) g->TerrainChanged(vx0, vz0, vx1, vz1);
 }
@@ -341,16 +342,26 @@ uint8_t Navigation::OccupyFilterCaps(const NamedFootprint& fp, int x, int z) con
   return FitsCaps(caps, (fp.flags & 1) != 0, land, water);
 }
 
+PathGrid* Navigation::GridMade(const NamedFootprint& fp) const {
+  for (const GridNumbers& n : gridNumbers_)
+    if (n.sizeX == fp.sizeX && n.sizeZ == fp.sizeZ && n.caps == fp.caps && n.flag == (fp.flags & 1) &&
+        n.grid->footprint().name == fp.name)
+      return n.grid;
+  return nullptr;
+}
+
 uint8_t Navigation::CellCaps(const NamedFootprint& fp, int x, int z, bool callerCapsAll) {
   if (!map_) return 0;
   if (callerCapsAll && std::max(fp.sizeX, fp.sizeZ) == 1) return SingleCellCaps(*map_, fp, blocking_.data(), x, z);
-  const std::string key = GridKey(fp);
-  auto it = grids_.find(key);
-  if (GridCheck()) ++(it != grids_.end() ? cellCounts_[key].first : cellCounts_[key].second);
-  if (it != grids_.end()) {
-    const NamedFootprint& g = it->second->footprint();
+  const PathGrid* grid = GridMade(fp);
+  if (GridCheck()) {
+    auto& counts = cellCounts_[GridKey(fp)];
+    ++(grid ? counts.first : counts.second);
+  }
+  if (grid) {
+    const NamedFootprint& g = grid->footprint();
     if (g.maxSlope == fp.maxSlope && g.minWaterDepth == fp.minWaterDepth && g.maxWaterDepth == fp.maxWaterDepth)
-      return it->second->Caps(x, z);
+      return grid->Caps(x, z);
   }
   return MobileCheckCaps(*map_, fp, blocking_.data(), x, z);
 }
@@ -379,11 +390,13 @@ void Navigation::SetCells(int x0, int z0, int x1, int z1, uint8_t occ, bool on) 
       if ((occ & kOccLand) && occ_[i] != v) {
         occ_[i] = v;
         occBandStamp_[static_cast<size_t>(z / kOccBandRows)] = ++occStamp_;
+        ++fitStamp_;
         for (auto& [k, g] : grids_) g->Block(x, z, x + 1, z + 1, d, kOccLand);
       }
       if ((occ & kOccWater) && occWater_[i] != v) {
         occWater_[i] = v;
         occBandStamp_[static_cast<size_t>(z / kOccBandRows)] = ++occStamp_;
+        ++fitStamp_;
         for (auto& [k, g] : grids_) g->Block(x, z, x + 1, z + 1, d, kOccWater);
       }
     }
@@ -452,9 +465,8 @@ bool Navigation::AnyStructureIn(int x0, int z0, int x1, int z1, uint8_t occ) con
 
 const PathGrid* Navigation::Grid(const NamedFootprint& fp) {
   if (!map_) return nullptr;
+  if (const PathGrid* made = GridMade(fp)) return made;
   const std::string key = GridKey(fp);
-  auto it = grids_.find(key);
-  if (it != grids_.end()) return it->second.get();
   if (InParallelTask()) NoteLazyFillInTask("Navigation::Grid");
   MOHO_ZONE("path grid made");
   MOHO_ZONE_TEXT(key.data(), key.size());
@@ -469,6 +481,7 @@ const PathGrid* Navigation::Grid(const NamedFootprint& fp) {
         if (occWater_[i]) g->Block(x, z, x + 1, z + 1, +1, kOccWater);
       }
   const PathGrid* r = g.get();
+  gridNumbers_.push_back({fp.sizeX, fp.sizeZ, fp.caps, static_cast<uint8_t>(fp.flags & 1), g.get()});
   grids_[key] = std::move(g);
   if (prof::Hitch()) prof::AddCall("path grid made " + key, prof::NowMs() - hitchT0);
   return r;

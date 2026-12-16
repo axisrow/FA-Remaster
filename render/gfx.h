@@ -43,6 +43,7 @@ struct Buffer {
 struct Texture {
   uint32_t id = 0;
   explicit operator bool() const { return id != 0; }
+  bool operator==(const Texture&) const = default;
 };
 struct Pipeline {
   uint32_t id = 0;
@@ -99,6 +100,13 @@ struct BufferDesc {
   uint32_t stride = 0;  // vertex size, or 2 / 4 for an index buffer
   bool dynamic = false;
   const void* data = nullptr;  // static buffers: `size` bytes
+  bool blank = false;  // [partkeep] (a card buffer without `data`: not filled with zeros; what is not written yet must not be read)
+};
+
+// [partkeep] A stretch of a card buffer and what is to lie there (Device::UpdateBufferRanges).
+struct BufferRange {
+  uint32_t offset = 0, size = 0;  // bytes, multiples of 4
+  const void* data = nullptr;
 };
 
 struct TextureDesc {
@@ -361,6 +369,12 @@ class Device {
     (void)pipeline;
     return true;
   }
+  // [speedtest] Whether setting it now would bind it: false for one not made yet, and for one that could not be made
+  // (which PipelineReady calls ready: there is nothing to wait for). The frames' thread.
+  virtual bool PipelineMade(Pipeline pipeline) {
+    (void)pipeline;
+    return true;
+  }
   // [spikes] A texture, or a static buffer, made in two halves, so that what takes time is off the frames' thread:
   // PrepareTexture / PrepareBuffer may be called on ANY thread (a worker's: TextureCache::MakeAhead, ModelCache's meshes
   // made ahead) and do the slow part - Direct3D 12: the texture's resource made and its images copied into an upload
@@ -489,8 +503,17 @@ class Device {
   // VkDrawIndexedIndirectCommand have them: the index count, the instances (0: nothing drawn), the first index, the base
   // vertex and the first instance, which must be 0 (SV_InstanceID counts from 0 on both backends).
   virtual bool IndirectDraws() const { return false; }
+  // [keepdefault] The most bytes of a card buffer a shader may be given whole (SetShaderBuffer): Vulkan's
+  // maxStorageBufferRange (128 MB is all the standard promises); Direct3D 12 has no such limit below a buffer's own.
+  virtual uint64_t MostShaderBufferBytes() const { return ~uint64_t{0}; }
   virtual void UpdateBufferRange(Buffer buffer, uint32_t offset, const void* data, uint32_t size) {
     (void)buffer, (void)offset, (void)data, (void)size;
+  }
+  // [partkeep] Many of them at once (none over another): as UpdateBufferRange one after the other, with one wait on the card
+  // for all. False: there is no room for what they bring; nothing was changed then.
+  virtual bool UpdateBufferRanges(Buffer buffer, const BufferRange* ranges, size_t count) {
+    (void)buffer, (void)ranges;
+    return !count;
   }
   virtual void DrawIndexedIndirect(Buffer arguments, uint32_t offset) { (void)arguments, (void)offset; }
   // Presents the frame. With `capture`, also reads the finished image back: width * height * 4 bytes,

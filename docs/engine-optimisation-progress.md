@@ -12,9 +12,9 @@ every item of the pass, by chat, with its state. **done** = landed with the thre
 measured, no gain (noted below), **working** = being built or checked now, **next** / **later** = in order. The engine
 writes this file; the renderer and the ui send changes to their parts by message (as with their rows).
 
-Where we are (2026-12-12 07:36): engine 1 done, 1 dropped, 1 working, 8 open; renderer 1 done, 1 working, 5 open; ui 2 done,
-1 not reproduced, 1 working, 6 open; plus the shared measures. The list grew on 12-12 (E8-E11, U10, S3: items found in the old
-notes), so the share done did not.
+Where we are (2026-12-13): engine 2 done (one of them a part of E3), 1 dropped, E4 working, the rest open; renderer 1 done,
+R2 and the far view partly landed, the rest open; ui 4 done, 1 not reproduced, the rest open; plus the shared measures.
+Quiet-PC timings: the night of 2026-12-15 (engine: batches 242-246 together about -10 % a beat, below).
 
 **Engine** (the sim: one beat of the two-hour M28x8 game; items chosen by the profile, biggest share first; after
 batch 240 a beat is M28's scripts 48 %, the entity pass 15 %, navigators and paths 8 %, commands 6 %, destroy + sync 5 %;
@@ -24,43 +24,44 @@ batch 240 a beat is M28's scripts 48 %, the entity pass 15 %, navigators and pat
 |---|---|---|
 | E1 | The guards' spot search (batch 240): units near gathered once | done (row 1: 64.9 -> 50.5 ms a beat) |
 | E2 | Lua: remembered field reads (batch 241) | dropped: correct, not faster |
-| E3 | M28's scripts (48 % of a beat): find what its threads spend the time on (sampling by Lua function), then engine helpers it calls or a faster VM path, without M28 code in the engine. 12-12: cheaper helper calls would give only ~3-5 %; more than half of the time is the land zones' own loop, which looks at the same neighbours' enemies again for every zone: work that out once, in the variant, same decisions | working: the first two fixes (a unit's threat rated once instead of twice; the neighbours' loop without repeated look-ups) give the same game on 54,001 beats but no measurable gain (one pair, 12-12: 31.85 -> 32.11 ms a beat, scripts 15.03 -> 15.11), so not landed; next: check the profile itself with a clock around the functions |
-| E4 | The entity pass (15 %): its native part (two thirds) and its Lua callbacks | later |
-| E5 | More of the beat on several cores (83 % serial): the next stages to split; the pool on physical cores only (review of 11-09: the second logical processor of a core gave 6 % for 39 % more load) | later |
+| E3 | M28's scripts (48 % of a beat): find what its threads spend the time on (sampling by Lua function), then engine helpers it calls or a faster VM path, without M28 code in the engine. 12-12: cheaper helper calls would give only ~3-5 %; more than half of the time is the land zones' own loop, which looks at the same neighbours' enemies again for every zone: work that out once, in the variant, same decisions | working: the first two fixes (a unit's threat rated once instead of twice; the neighbours' loop without repeated look-ups) give the same game on 54,001 beats but no measurable gain (one pair, 12-12: 31.85 -> 32.11 ms a beat, scripts 15.03 -> 15.11), so not landed; M28's time is flat: its top 10 functions 34 %, its top 50 75 %. Engine side, 12-13 (gate 242): table nodes of 32 bytes instead of 40: -1 % a beat (two swapped pairs), Lua's memory 986 -> 911 MB at beat 30,000. Values of 8 bytes put off: a few % for a change of the whole VM |
+| E4 | The entity pass (15 %): its native part (two thirds) and its Lua callbacks | landed 12-13 (batch 243): collision pushes kept as plain entries, the movement event's script, the aircraft's search for a landing spot; two swapped races on a busy PC: the pass itself -6 to -7 % (8.3-8.7 -> 7.8-8.0 ms at beat 30,000), the whole beat within the noise; timed on Monday |
+| E5 | More of the beat on several cores (83 % serial): the next stages to split; the pool on physical cores only (review of 11-09: the second logical processor of a core gave 6 % for 39 % more load) | 12-15 (a) measured, quiet PC: the pool's size and placement, M28x8 to 30,000 twice each: speed the same within noise (spread 12 % run to run), processor time 873/807 s with 32 threads, 573/537 s with 8 on the V-cache CCD's physical cores (-34 %), 673/690 s one per core (-19 %). Next: the windowed game's frames with 8 vs 32, then a default; (b) the path searches ahead, (c) the Lua lookups |
 | E6 | Navigators and paths (8 %), commands (6 %), destroy + sync (5 %) | later |
 | E7 | The original against ours, the same late busy replay: game speed AND frame rate, with the original's models and with ours (a UEF-heavy scene: 54 Cybran units still show the original model); start and end of the pass | start measured 12-12 (section "The original against ours"): even until minute 16, then 1.2 to 1.6 x the original's speed; the end of the pass and a UEF-heavy scene left |
 | E8 | The units' memory laid out by what each stage reads (review of 11-09: the cost is the first touch of every unit in about 12 walks a beat; 10-20 % of a replay's beat, weeks; Chris agreed to it as a phase of its own) | to decide after E3 / E4 |
-| E9 | One order to a very large selection (5,000 units: 50.2 s on 11-12; Chris wants it at once) | measure anew first |
-| E10 | Single long beats: the script collector's (~45 ms), one 60 ms path search; the 1 GB save of a 100-minute game | later |
-| E11 | The small exact speed-ups of the 11-09 review never built (formation lookups 1.5 %, the path tables' cache 1.6-3.8 %, ...) | later, measured anew |
+| E9 | One order to a very large selection (5,000 units: 50.2 s on 11-12; Chris wants it at once) | measured anew 12-13: the 50 s were 5,000 tanks on ONE point. Spread out, in formation, the order costs one beat of 19 ms for 1,000, 80 for 2,000, 350 for 5,000. First part landed (batch 245): repeated orders to 5,000 cost 74 ms a beat instead of 106. Second (batch 248, 12-15): the members' fit answers remembered by map cell; the single order's beat 1,000 units 15 -> under 10 ms, 2,000 60 -> 26, 5,000 235 -> 120 |
+| E10 | Single long beats: the script collector's (~45 ms), one 60 ms path search; the 1 GB save of a 100-minute game | later. Seen 12-15 (M28x8, beat 29,997, 177-250 ms): ~150 T3 fighters (uea0303, xsa0303) crash in one beat; each OnImpact ~1 ms of Lua (airunit.lua:105 -> unit.lua:6373); about half of it is M28's OnDamaged (m28events.lua:1314) for what the crashes hit: for the AI phase (our M28 variant), not the engine. Beats over 40 ms in 30,000: 67 (M28's start at 7-12 apart) |
+| E11 | The small exact speed-ups of the 11-09 review never built (formation lookups 1.5 %, the path tables' cache 1.6-3.8 %, ...) | later, measured anew. C4 (GetFormation without the shared_ptr copy) measured 12-15: M28x8 to beat 30,000, on / off at random per beat, 24,001 beats: the whole beat +0.01 %, no stage past the noise of an unwired bit (+-0.5 %): dropped |
 
 **Renderer** (frames: R2-R4 at 1440p and 4K, processor and card ms; the processor is the limit today)
 
 | # | item | state |
 |---|---|---|
 | R1 | Recording the drawing on several cores | open |
-| R2 | Listing on several cores: effects (2.1 ms; threads 3db1b7a9 measured 12-11: no consistent gain, stay OFF), lights (1.2-1.5 ms: the stands walk the frame's own list, 68a1488a landed, ~0.06 ms; the shade tables on the pool: lights part 1.01 -> 0.72 ms at R4 in one pair, 162,014 tables and the picture identical, landed 12582733, OFF until a second quiet pair), then the units' loop (2.1 ms at 1440p, no hotspot: a restructure) | working |
+| R2 | Listing on several cores: effects (2.1 ms; threads 3db1b7a9 measured 12-11: no consistent gain, stay OFF), lights (1.2-1.5 ms: the stands walk the frame's own list, 68a1488a landed, ~0.06 ms; the shade tables on the pool: lights part 1.01 -> 0.72 ms at R4 in one pair, 162,014 tables and the picture identical, landed 12582733, ON by default since 17ff0988), then the units' loop (2.1 ms at 1440p, no hotspot: a restructure) | working |
 | R3 | The ground at 4K | open |
-| R4 | Card scenery on (trees and rocks kept on the card) | open |
+| R4 | Card scenery on (trees and rocks kept on the card) | done: on by default where it pays since 2026-10-27 (World::cardScenery 1) |
 | R5 | The card's small stages at 4K (looks: Chris asked first) | open |
 | R6 | First-model spikes: side files off the frame thread (eb08b618) | done (row 4); left: projectiles made ahead, ueb0103's first second |
 | R7 | Effects' cutoff by the original's measure + texture streaming | open |
+| R8 | Units picked and drawn by the card (Chris, 12-13). Estimate: at most 0.7-1.4 ms of processor a frame | open; after R2's units' loop and R1, with R7's 16,000 units scene measured anew first |
 
 **Interface** (the late part of replay 42, now an .SCFAReplay proven the same game; and 4K)
 
 | # | item | state |
 |---|---|---|
 | U1 | Frozen clicks of 12-03 (0.3-1.8 s) | not reproduced (clicks 0.2-20 ms); two diagnostics landed (3ff8e615): the next freeze names itself |
-| U2 | The beat's frames on the frame thread (~6 ms): first the beat's sounds (1.5-6 ms: each looks through every voice), then the sync to the interface's scripts (~1.3 ms) | measured 12-12 (-0.65 ms a frame), lands after its tests |
+| U2 | The beat's frames on the frame thread (~6 ms): first the beat's sounds (1.5-6 ms: each looks through every voice), then the sync to the interface's scripts (~1.3 ms) | done (31245c61, in main 60ba763c 12-13): -0.65 ms a frame on the frame thread |
 | U3 | The mouse asked ~3 times a frame: world views without walking the control tree | done (row 2, 5fc4f07b) |
 | U4 | Measures: replay 42 as an .SCFAReplay (proven the same game), its late part, then 4K and memory | done (late part, 4K, memory below; the converter landed, 7257175e); three more pairs at 1080p and 4K in the quiet time |
-| U5 | The interface's drawing (1.41 ms a frame) | later |
+| U5 | The interface's drawing (1.41 ms a frame) | small part landed 12-13 (the unit under the mouse worked out once: 0.05 ms a frame in the scripts, the whole frame not faster); the rest later |
 | U6 | Idle cost at 5,000 units | later |
 | U7 | The load / Host Game (325 ms) | later |
 | U8 | Memory over a long game | later |
 | U9 | The GetPreference cache | later |
 | U10 | The players' build made with the profile-guided recipe (the engine alone gained 11-16 % from it, docs/engine-pgo.md; never tried for the whole program) | later, before the release |
-| U11 | A watched replay is played a second time in the background to find the timeline's moments (432 s for replay 42, a whole second game in memory): (a) the result kept beside the replay, (b) lowest priority and waiting while the watched game is behind, (c) our own games: collected while played | next after U2; (b) and (c) need hooks from the engine (src/sim/moments.cpp) |
+| U11 | A watched replay is played a second time in the background to find the timeline's moments (432 s for replay 42, a whole second game in memory): (a) the result kept beside the replay, (b) lowest priority and waiting while the watched game is behind, (c) our own games: collected while played | the engine's hooks landed 12-13 (sim/moments.h: a scan that can wait, the moments of the game being played; same lists, same game); the ui's half landed 12-13 (main 60ba763c): no second game for a replay opened before (432 s of one core on replay 42), watching costs ~0.1 ms a beat (near the noise) |
 
 **Shared**
 
@@ -89,10 +90,45 @@ batch 240 a beat is M28's scripts 48 %, the entity pass 15 %, navigators and pat
 | 0 | 2026-12-11 | before the pass (batch 239, main 9f6966d2) | 64.88 | 55.7 | 492 | 135.1 | 124.7 | 4,521 | - |
 | 1 | 2026-12-11 | batch 240: the guards' spot search (a269270b) | 50.48 | 41.5 | 121 | 65.5 | 57.9 | 1,958 | yes, 72,001 beats |
 
+Batch 242 (2026-12-13, 67b0bdf4), not in the table above because it was raced over the first 50 minutes only: the Lua tables' entries
+take 32 bytes instead of 40. Two swapped pairs of 30,001 beats on a quiet PC: -1 % a beat, the same game; Lua's memory 986 -> 911 MB at
+beat 30,000.
+
 Row 1's notes: the command phase 1,128 -> 187 s over the game; game speed 1.8x -> 2.4x on average; not a quiet PC
 (both builds side by side, other chats' work beside them); one 4.5 s beat in the new run only (tick 39758, a weapon
 script) with the same game in both, taken as a stall of the machine. After it, of a beat: M28's scripts 52 %, the
 entity pass 15 %, commands 6 %, navigators and paths about 6 %.
+
+Batches 243 and 244 (2026-12-13), raced over the first 50 minutes on a busy PC, the same game in every race:
+
+- 243, the entity pass (23c21e31): the pass itself -6 to -7 % late in the game (8.3-8.7 -> 7.8-8.0 ms a beat), the whole beat within
+  the noise.
+- 244, memory asked for early and path data remembered: an 8-cell cluster's path data is kept by the 81 bits it is made of (93 of 100
+  were known; paths' preparation 0.69 -> 0.43 ms at beat 27,000), the enemies each army sees in one flat table, the next free block,
+  the next effects, the next weapons and the next four script threads fetched before their turn. The first part: four races with
+  the sides swapped, -2.3 to -4.7 % a beat. The thread look-ahead: -1.3 % a beat more (-2 % late), its wider form -0.7 % more.
+- 245, formation orders to many units (the group's leader kept, reserved places in a grid, the nearest unit of a slot over plain
+  arrays: row E9) and a third round of hints: the units and blips of the recon tick fetched ahead (its part about -13 %), the
+  navigators', steering's and weapons' next units (-1 to -2 % of their parts): together under 1 % of a beat.
+- 246, the late game's command stage (from beat 54,000 of the two-hour game it grows from under 2 to 8-10 ms, single beats up to
+  187 ms: the guards of a large group look for free spots every sixth beat): a path grid is found by its numbers, not by a name
+  put together for every cell (about -15 % of those beats' command stage), and the units near a search lie in a small grid once
+  the search is long enough to pay for it.
+- **Batch 248 (2026-12-15, E9's single order):** in a formation of thousands, each member asked LandFitsAtBp for the same
+  map cells as the others (up to 2,000 ring places each, ~10 million asks for 5,000 units). The answers are now kept per
+  (footprint, cell) in byte tiles of the formation while the navigation's fit stamp stays (occupancy or terrain changes
+  bump it); only for formations of 256 or more, never in a parallel task. The order's beat, two runs each against the
+  same build with the memory off (`MOHO64_ORDERS_FORM=0`, e9/run.sh): 1,000 units 15.1 -> under 10 ms, 2,000 59.6 -> 25.7,
+  5,000 235.4 -> 120.5. Same game, gate 37/37, 22 replays the same. A hash table per cell gained nothing (its lookup cost
+  as much as the test); a plain array by tiles did. What is left of the 120 ms: the spot test's other parts and the
+  rebuild (sampled: night_1215/r5000b.samp).
+- **Batches 242 to 246 together, timed on a quiet PC (2026-12-15 01:38-01:57, Chris asleep, nothing else running):** batch 241's
+  program against 246's (main 7ba89089), the two-hour M28x8 game to beat 30,000, side by side on equal halves of the V-cache CCD, then
+  with the halves swapped: 18.56 -> 17.07 and 18.65 -> 16.31 ms a beat (-8.0 % and -12.5 %, about -10 %); the same game on all
+  30,001 beats (only Lua's memory count differs, from batch 242's smaller table entries). _scratch/engine/t1214/pair_1215.txt.
+- How the small ones are measured since then: one run in which every hint is switched on or off at random from beat to beat, each
+  part's time against its neighbours' median. 24,000 beats tell 0.3 % on a busy PC, where two runs side by side tell 3 %. Of 20
+  hints tried 5 paid; the others (poses, economy, commands, recon, threat map, commits, entity grid, unit lists, the collector) were left out.
 
 Tried and NOT landed (measured, no gain):
 
@@ -119,6 +155,9 @@ then a row gives the measure of the part it changed.
 | 5 | 2026-12-11 | 68a1488a [standswalk]: the lights' stands walk the frame's own list | - | lights part 1.53 / 1.41 -> 1.52 / 1.31 ms: within noise | yes: 0 px, 13 million stands identical |
 | 6 | 2026-12-12 | 12582733 [tablethreads]: the lights' ground tables movable on the work pool, OFF by default | whole processor at 1440p, two quiet pairs of 12-12: R4 7.65 / 7.64 ms, R3 6.50 / 6.39 | R4 7.32 / 7.21 (about -0.37 ms), R3 6.28 / 6.48 (even); 4K not measured | yes: 16 pairs 0 px, 162,014 tables identical |
 | 7 | 2026-12-12 | a9a1447c [unitkinds]: the units' list looks each kind of unit up once, not every unit every frame | R4 units' list 0.98 ms, R3 0.82 (720p, quiet) | R4 0.80, R3 0.66: -0.17 ms in all six pairs; the whole processor, middle of three: R4 6.90 -> 6.84, R3 5.69 -> 5.54 | yes: 119.2 million look-ups done both ways, 0 differ; 16 pairs 0 px |
+
+The view from far up (2026-12-13, ef1efd2a, in main 1a9044f9; replay 42 from beat 17,800, the whole map, 1080p at 59 %, quiet PC, order
+old new new old): processor, middle frame 19.65 -> 17.33 ms (-12 %; the pairs -1.92 and -2.73).
 
 **All changes since 12-04, with the looks added since (264fa05e of 12-04 15:42 against a9a1447c, both with today's files; quiet
 block of 2026-12-12, 1440p, 3 swapped pairs, R7 2 pairs; middle of the runs, ms):**

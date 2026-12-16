@@ -248,6 +248,7 @@ WorldCamera ViewOf(const Camera* c) {
   w.pitch = PitchOf(c);
   w.fovY = FovYOf(c);
   w.lodScale = c->lodScale;  // (cam_SetLOD's)
+  w.farthestZoom = MaxZoom(c);
   return w;
 }
 
@@ -843,11 +844,12 @@ void CommandGraphScript(lua_State* L, const char* fn, Control* view, const UiEve
   lua_settop(L, top);
 }
 
+}  // namespace
 // The script's command mode ended, not cancelled: /lua/ui/game/commandmode.lua's EndCommandMode(false) (FA exe
 // IUIManager::UI_EndCommandMode 0x83e080: the module imported, the function called with false, Call_Bool 0x830cb0;
 // an error logged as "Error running '/lua/ui/game/commandmode.lua:EndCommandMode': %s", 0xe44450). What the mouse's
 // action kinds 6 and 7 do (SCommandModeData::HandleEvent 0x81fcd0, its table 0x821f04 -> 0x81fd63): the left button
-// in the mode "ping", the right button in any mode.
+// in the mode "ping", the right button in any mode. And what a changed selection does (user_units.cpp SetSelection).
 void EndScriptCommandMode(lua_State* L) {
   const int top = lua_gettop(L);
   lua_pushcfunction(L, ScriptTraceback);
@@ -864,6 +866,7 @@ void EndScriptCommandMode(lua_State* L) {
   }
   lua_settop(L, top);
 }
+namespace {
 
 // The photo mode's own settings (ours; PhotoModeCommand below), kept while the program runs so that each opening
 // starts as the last one was left: its lens (off at first; its blur, aperture and focus, 0 auto-focus) and the photo's
@@ -1056,6 +1059,7 @@ class WorldView : public Control {
       s.camera.distance = f.camera[3], s.camera.heading = f.camera[4], s.camera.pitch = f.camera[5];
       s.camera.fovY = kFollowFovY;
       s.camera.lodScale = GetCameraObject(L, cameraName)->lodScale;
+      s.camera.farthestZoom = MaxZoom(GetCameraObject(L, cameraName));
       s.kind = WorldViewSpec::Kind::Inset;
       s.every = 2;
       g_insetView = static_cast<int>(specs.size());
@@ -4417,7 +4421,7 @@ int l_FollowCamJump(lua_State* L) {
   return 1;
 }
 // moho64ui_Views() -> {{x, y, width, height, kind = "main" | "split" | "inset", camera = {target, distance, heading,
-// pitch}}, ...}: the picture's views as the main view last gathered them (made sure of first, as a drawn frame does);
+// pitch, farthestZoom}}, ...}: the picture's views as the main view last gathered them (made sure of first, as a drawn frame does);
 // empty: one view. moho64ui_ViewAt(x, y): the picture's view at a point of the window (-1: none). (For the tests.)
 int l_ViewsForTests(lua_State* L) {
   UserState* user = UserState::From(L);
@@ -4447,7 +4451,8 @@ int l_ViewsForTests(lua_State* L) {
     lua_pushstring(L, "target");
     PushVector(L, s.camera.target[0], s.camera.target[1], s.camera.target[2]);
     lua_rawset(L, -3);
-    const std::pair<const char*, float> cam[3] = {{"distance", s.camera.distance}, {"heading", s.camera.heading}, {"pitch", s.camera.pitch}};
+    const std::pair<const char*, float> cam[4] = {{"distance", s.camera.distance}, {"heading", s.camera.heading}, {"pitch", s.camera.pitch},
+                                                    {"farthestZoom", s.camera.farthestZoom}};
     for (const auto& [key, value] : cam) {
       lua_pushstring(L, key);
       lua_pushnumber(L, value);

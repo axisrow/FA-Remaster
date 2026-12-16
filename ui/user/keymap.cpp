@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "core/sim_heap.h"
 #include "maui/control.h"
 #include "script/script_state.h"
 #include "user/bindings.h"
@@ -2152,6 +2153,16 @@ void RegisterKeyMapBindings(lua_State* L) {
     lua_pushboolean(S, 1);
     return 1;
   });
+  // moho64ui_BeatParts() -> beats, then seconds so far: the simulation's beats, the picture's, the sounds; the sync's
+  // units and copies, its table read, OnSync, OnBeat (Times(); for measurements)
+  static double FrameTimes::*const kBeatParts[7] = {&FrameTimes::simBeats, &FrameTimes::pictureBeats, &FrameTimes::soundBeats, &FrameTimes::syncUnits,
+                                                     &FrameTimes::syncRead, &FrameTimes::syncScripts, &FrameTimes::syncBeat};
+  lua_register(L, "moho64ui_BeatParts", [](lua_State* S) -> int {
+    const FrameTimes& t = Times();
+    lua_pushnumber(S, t.beats);
+    for (double FrameTimes::*part : kBeatParts) lua_pushnumber(S, t.*part);
+    return 8;
+  });
   lua_register(L, "moho64ui_RestartFrameStats", [](lua_State* S) -> int {  // (user_state.h TakeFrameStatsRestart)
     if (!TestFileWritesAllowed()) {
       lua_pushboolean(S, 0);
@@ -2198,6 +2209,23 @@ void RegisterKeyMapBindings(lua_State* L) {
     }
     lua_pushnumber(S, LongFrames().thresholdMs);
     return 2;
+  });
+  // moho64ui_LongFrameCollectionForTests() -> text, outside, in the block: a Lua collection of the game's simulation
+  // on this thread inside the game's block of memory (user_state.h LongFrameCollectionForTests): its note's text,
+  // whether what the log keeps of it lies outside the block, and whether this game lies in the block at all. In a run
+  // with a test script only; nil without a game.
+  lua_register(L, "moho64ui_LongFrameCollectionForTests", [](lua_State* S) -> int {
+    Sim* sim = TestFileWritesAllowed() ? UserState::From(S)->LiveSim() : nullptr;
+    if (!sim) {
+      lua_pushnil(S);
+      return 1;
+    }
+    bool outside = false;
+    const std::string text = LongFrameCollectionForTests(*sim, &outside);
+    lua_pushstring(S, text.c_str());
+    lua_pushboolean(S, outside);
+    lua_pushboolean(S, simheap::Contains(sim));
+    return 3;
   });
   lua_register(L, "moho64ui_LifeBars", l_LifeBars);
   lua_register(L, "moho64ui_ConsolePostFromThread", l_ConsolePostFromThread);

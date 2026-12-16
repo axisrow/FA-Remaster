@@ -4,11 +4,84 @@ What the interface needs from the other tracks: what, why, the smallest form of 
 track answers under the request.
 
 The closed requests (DONE, ANSWERED, DROPPED) are in `docs/archive/ui-requests-until-2026-12-12.md`, unchanged; a number
-named in the code or the notes that is not below is there. The next free number is 94.
+named in the code or the notes that is not below is there. The next free number is 99.
 
 ## To the engine track
 
+### 98. The building a finished upgrade has become, in the old unit's view (2026-12-14; not blocking; felt in play)
+
+**ANSWERED** (main 617603c8 = batch 247, 2026-12-15; docs/engine-answers.md: `UpgradeHandOvers` in sim/sim_view.h, filled while `Sim::collectUpgrades` is set; gate 247 37/37, 6v6_4 at 2920 hands over 0xa00001 -> 0xa0001e). In use by ours: selmode.
+- **What:** a small list for each sync, "old id -> new id": one pair for each unit that goes in that sync with its upgradedTo
+  set (a unit that is gone has no view). In the order they go; empty in nearly every sync. For the view only.
+  Accepted by the engine 12-14, for its next batch.
+  Built by the engine 12-15 (batch 247: `UpgradeHandOvers` in sim/sim_view.h, filled while `Sim::collectUpgrades` is set;
+  in main after its gate). Ours written on selmode 12-15 (`ReadyUnitViews::handOvers`, RefreshUserUnits /
+  CheckForNecessaryUIRefresh, test command_mode_selection); built and run once batch 247 is in main.
+- **Why:** a building selected while its upgrade finishes: the original selects the new building and puts it into the old one's
+  control groups. Ours drops the selection (by reading the code; not yet shown in a run).
+- **Read:** `Unit::SetUpgradedTo` 0x5f5560 sets unit+0x2c8; `CUnitUpgradeTask` sets it when the new building is made (0x5f8a7c);
+  its destructor (0x5f84c0) takes it back to none only when the upgrade did not finish (0x5f8606; finished, state 3, goes
+  past it: 0x5f857c). It is SSTIUnitVariableData+0x40, UserUnit+0x1d8. `UserUnit`'s destructor (0x8bf9b0): if it is
+  set and the old unit is in the selection, the new unit is added (`SetSelection`, 0x8bfad1) and goes into its sets
+  (`AddToSelectionSet` 0x8bff30).
+- **Then ours:** the hand-over in `RefreshUserUnits`, with a test.
+
+### 96. The replay timeline's scan: waiting between its beats, and the moments of the game itself (2026-12-13; speed, U11; blocking for the second half of U11)
+
+**ANSWERED** (main d086bbe9, docs/engine-answers.md 2026-12-13: all three; in use by U11: ui/user/replay_moments.cpp, `PlayedMoments`
+and `HoldScans` in ui/app/game_session.cpp, test moments_kept). As asked: `ScanReplayMoments` (src/sim/moments.cpp) plays a whole second game beside the one that is watched: 432 s of one core on
+replay 42, at normal priority, and its memory; after a game of the player's own the same again for the score screen. What the ui
+does itself: the result kept in a small file beside the replay (as the bookmarks are), and the scan's thread at the lowest
+priority. Wanted in `sim/moments.h`, all of it only reading the simulation, as today:
+1. **A call before each beat:** `std::function<bool()> beforeBeat` in `ScanArgs`, called on the scan's thread before each Tick or
+   PausedBeat, with none of the scan's locks held. It may wait as long as it likes (the ui holds the scan there while the watched
+   game is behind its time); false stops the scan as `cancel` does. Empty: as today.
+2. **The same look for a game the host plays:** the `Observer` as a class a host can use: made from a `Sim` after its Start, then
+   called once after each Tick / PausedBeat on the thread that played it, filling a `Moments` as the scan does (its mutex, the
+   buckets, lastTick). It must not TAKE the beat's hits and impacts: the picture takes them afterwards (`WorldPicture::Beat`), or
+   the host drops them. So either it looks at the lists the Sim holds, or they are handed to it; your choice. `collectHits` and
+   `collectImpacts` are on in a window already; the ui sets them where they are not.
+   Used for (a) the player's own games: the moments are there when the game ends, without a second game; (b) a replay whose file
+   beside it is used: the watched game's own moments and buckets are compared with the file's as it goes, and a file that does not
+   agree is thrown away and the replay scanned anew. That makes a file from an older version harmless.
+   A game loaded from a save begins in the middle: what the observer sees from there on is right if it takes what stands at its
+   making as already seen (as it does today). The ui scans such a game's replay as before.
+3. **A number for the rules,** `inline constexpr int kMomentsVersion = 1`, raised when the scan would list something else for the
+   same game (a new kind, another rule for a nuke, another bucket length). It goes into the file; another number: scanned anew.
+
+Proof that would do: `--scan-moments` gives the same lists with and without a `beforeBeat` that sleeps now and then; the observer
+on the watched game (2) gives the same lists as the scan of the same replay; the fingerprints the same with and without it. And
+what (2) costs a beat on replay 42's late part (it goes through all units), measured when the PC is quiet: with the number the
+ui decides whether it runs in every game.
+
 ## To the renderer track
+
+### 97. The first start's advice by the card's speed too (2026-12-13; Chris's yes of 10:00 through the engine; not blocking)
+
+**THE UI'S SIDE BUILT 2026-12-15 (branch u97, on main 38297597 with the renderer's e4d4dad4); OPEN on the renderer's side: its
+tables of measured presets (speed_test.cpp kPresets) are still empty, so `cardMs` is -1 and the advice stays by memory until they are
+filled.** Run on the RTX 4090: the test 0.33 s, its line kept and given back at the next start without a new test.
+`SuggestedPreset` looks at memory and ray tracing only: a slow card with 8 GB is told "High". Wanted: a short speed test of
+the card on the first start, in the same rule. Everyone still starts on Ultra, nothing changes by itself. The ui's side: the box
+(ui/data/lua/firstadvice.lua) and the measured check in the first match (ui/data/hook/lua/ui/game/gamemain.lua).
+1. **`PresetSuggestion` gets:** `bool pending` (the test is not through: the ui asks again in two seconds and shows no box),
+   `float cardMs` (what the card is expected to take for the world's picture with the SUGGESTED settings; below 0: not known) and
+   `float cardMsNow` (the same with the settings as they are). `reason` as today, for the log.
+2. **When it runs:** the ui starts it, by a call (`StartSpeedTest()`), once per profile, when the main menu is up and no box is open;
+   never in a game, never when the profile has its answer. Under about two seconds, the menu goes on drawing, and shaders compiled
+   at that moment must not count as the card's time (a first start compiles many).
+3. **One measure for both:** the same target as the first match's check, 16.7 ms of the card's own time for the world's picture
+   (`MeasureFrameCost`), at the window's size and the Render Scale as set. An estimate near the line is "fast enough": the match decides.
+4. **So that they neither ask twice nor contradict each other, the ui does this:** "Keep my settings" in the menu's box: the match does not
+   ask. "Use recommended": the match measures without a word and asks only if the card is really too slow still, and says "still".
+   Nothing to recommend: the match's check as today. A card that turns out faster than expected: nothing is said, nothing is raised.
+**AGREED with the renderer 2026-12-13 10:05:** the test is a fixed piece of work of its own (no look, no map), timed by the card's clock; it needs
+a device, so a menu without its live background stays as today. cardMsNow only for the five presets (Custom: below 0). One test per card
+and driver: the renderer gives a short text (card, driver, time, test version), the ui keeps it with SetPreference (all profiles) and
+hands it back at the next start. The ui starts the test when a picture is open, no box is up and ShaderWork shows compiling = 0 with
+`compiled` unchanged for one look. A profile that has answered is not asked again after a new card. A fresh profile draws at the screen's
+own size (remaster_upscale = 1, FSR 3 off). Even Low too slow: Low, said in `reason`. The renderer's order: request 94, the presets'
+costs in a quiet slot, then this; it messages the ui.
 
 ### 64. The campaign's maps in a window: yellow water, blocky burn marks, the nukes' light (2026-12-07; not blocking)
 
@@ -21,6 +94,46 @@ None was compared with the original.
    a few pixels to a block at an ordinary zoom; on dark ground it hardly shows.
 3. **X1CA_002, about game second 400 to 425: several nukes at once wash the whole map pink** from far up (`look4.jpg`, pictures 3 s
    apart). Perhaps meant as the blasts' light; is it to reach the whole map, and that strongly?
+
+### 94. SETONS_R from far up: a rectangle of calm water behind each island; explosions showing in dark places (2026-12-12; not blocking)
+
+**OPEN: points 2 and 3.** Point 1 is DONE by the renderer (0740c95c, 0a2e7e1b; render ef1efd2a, pushed 2026-12-13; not yet looked
+at in our window). Points 2 and 3 need the card and wait. The renderer on the seam: the surround's fine grain is part of it at a low sun,
+but a step in colour stays without it and at noon.
+Chris's find, with his picture (`_scratch/ui/bugs_1212/chris_water_rectangle_explosions.webp`, his red rings), taken by
+him between 11:17 and 11:31 from one of the ui's timing runs. Which one is not known: the build is f129fc04 (2026-12-11 13:23)
+or 7257175e with the ui's U2 (2026-12-12); neither is old. Replay 42 (Seton's Clutch Remastered), 3840x2160, upscale 0.59.
+1. **"The water behind the island making a perfect rectangle":** from each of the two islands at the map's left and right, away
+   from the map's middle, a strip as wide as the island has no waves and no sparkle, with dead straight edges along the map's
+   axes (in the picture about 110 to 490 by 170 to 260, and 1610 to 1960 by 520 to 630). The two lie point-symmetric, so it
+   looks like something in the map's own water data (a wave, calm or lee mask), not like a drawing fault of one moment. Guess.
+2. **"Explosions showing through the fog":** small dark spots and a black smudge on the land at the right (about 1385, 320 and
+   1400, 375), where nothing else is to be seen. Whether they are effects, burn marks or wrecks, and whether the original
+   shows them under its fog of war, is not checked.
+3. **"Subtle blurring too at the map edges like that big square that is on the map to show you where you can play":** his
+   second picture (`_scratch/ui/bugs_1212/chris_blur_at_map_edge.webp`, about 11:32, the same runs). His rings follow the playable
+   edge across the sea at about x 200 to 250, above and below the left island. I see a seam on the island's upper shore at
+   about x 205 (to its left the shore and the ground look drawn differently); on the open sea I could not measure it in his
+   saved picture. What was agreed for this edge is Chris's "faint dimming" of 2026-11-10 (surroundEdgeBand, 12 units), no
+   line and no blur: is this the dimming, or does the surround's sea lack detail the map's own sea has?
+To see it again: `costs/late42v.sh` with any build, the camera as the replay leaves it, game minute 25 to 31.
+
+### 95. The unit under the mouse: the same question worked out four or five times a frame (2026-12-12; speed, U5; not blocking)
+
+**ANSWERED** (render 8a2f232f, main 97e1a91d: found once a frame, by a cheap test first). Left for the ui: measure it again in the window
+with the pointer over the world and tell the renderer the number.
+Measured on replay 42's late part (2,800 units, CPUs 0-15): with the pointer over the game view the interface's scripts
+cost 0.77 ms a frame, without it 0.35. Nearly all of the difference is `World::UnitsAt`: about 0.1 ms a call, asked by
+GetRightMouseButtonOrder, GetRolloverInfo (twice), the range rings and the order lines, each frame, at the same point. It projects
+every pickable's centre and, for a boxed one, its eight corners. In play the pointer is nearly always over the view.
+Wanted, in `render/world.cpp`:
+1. **The last answer kept:** `UnitsAt` with the same x, y and tolerance gives the list it gave before, as long as the frame's
+   pickables, `screenView_` and the screen's size are the same (a counter raised where they are set: as I read it at 598, 1897,
+   2577, 2612 and 5097). The same for every other view of the split screen, or not kept there.
+2. **A cheap look first:** a pickable whose box cannot reach the point is passed over before its corners are turned and projected
+   (a sphere round `at` with the farthest corner's length, on the screen, rounded up so that no hit is lost).
+Proof that would do: a check build that works out both ways at each call over replay 42's late part, 0 different.
+The interface's own part (GetRolloverInfo asking once) is ours and comes with U5.
 
 ### 65. X1CA_005's end: very thick white beams; the campaign's long frames (2026-12-07; not blocking)
 

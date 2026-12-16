@@ -151,7 +151,14 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   newest entries of a list kept by hand (`data/lua/whatsnew.lua`, `moho64ui_Build()`, `build_ui.py`'s `kBuildDate`;
   `tests/whatsnew.lua`); once per profile a box that RECOMMENDS lower settings where the renderer's suggestion for the
   card is lower than what is set, and changes nothing without "Use recommended" (`data/lua/firstadvice.lua`;
-  `tests/firstadvice.lua`). On the main menu Escape goes to the menu's own handler, past the popups' stack: a box of
+  `tests/firstadvice.lua`). Before the box the card's speed is measured once (ui/REQUESTS.md 97, the renderer's
+  `WorldPicture::StartSpeedTest`; `moho64ui_StartSpeedTest`, `moho64ui_SpeedTestText`, `moho64ui_SetSpeedTest`, in
+  `user/card_memory.cpp`): about a third of a second beside the menu's frames on an RTX 4090, started when no shader is
+  being compiled, its result kept for all profiles (`remaster_card_speed`: card, driver, test version) and given back
+  at the next start, so it runs again only for another card or driver; a game's load stops one still running. The
+  suggestion then steps the preset down to one the card draws in about 16.7 ms (once the renderer's tables of measured
+  presets are filled: until then by memory and ray tracing alone). "Keep my settings" also marks the first game's
+  check done; "Use recommended" makes that check's question say "still". On the main menu Escape goes to the menu's own handler, past the popups' stack: a box of
   ours names its Escape in `data/hook/lua/ui/uimain.lua` while it is up.
 - The settings as a file (ours; Chris's ideas of 2026-11-27, number 9; the detail in docs/ui-answers.md): Options >
   Interface, "Save Settings" and "Load Settings": the options as plain `name = value` lines in a text file on the
@@ -1384,7 +1391,10 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   mouse; the right button in ANY command mode does the same when it is let go (kind 7,
   GetRightMouseButtonAction 0x81ed31; kept at the press 0x870f43, given at the release 0x8710a0): a
   right click ends an order's or a building's mode and orders nothing, and in the mode "ping" it
-  pings; `GetMouseWorldPos` is the place under the mouse in the world view that last heard an
+  pings; another selection ends a mode the same way, after the script has heard of the selection
+  (CWldSession::SetSelection 0x8964d1; `tests/command_mode_selection.lua`), and a selected unit whose upgrade
+  finished hands its place and its control groups to the new one (UserUnit destructor 0x8bf9b0; the engine's
+  `UpgradeHandOvers`, request 98); `GetMouseWorldPos` is the place under the mouse in the world view that last heard an
   event (the session's cursor info, written by each view's cursor update 0x86f520; read by
   0x842c30), so over the minimap it is the minimap's place; a world view's `Project` gives the
   point from the view's own top left corner (0x872ea0: Width and Height only; the scripts add
@@ -1531,7 +1541,8 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   script reports the defeat, the interface's script announces it and offers the score, and the
   game stands a few seconds later. And it is won the same way: when the opponent's commander is
   destroyed the script announces "Victory!", offers the score, and the game stands. Tests:
-  `ui/tests/leave.lua`, `ui/tests/restart.lua`, `ui/tests/score.lua`, `ui/tests/defeat.lua`,
+  `ui/tests/leave.lua`, `ui/tests/restart.lua`, `ui/tests/long_frames_block.lua` (what the long-frame
+  log keeps past a game), `ui/tests/score.lua`, `ui/tests/defeat.lua`,
   `ui/tests/victory.lua` (that one in a game launched with cheats on: it makes a dozen heavy
   bots beside the opponent's commander with the game's own cheat callback, `SimCallback`
   "CheatSpawnUnit", which works here as in the original and is a handy way to make any unit

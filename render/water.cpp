@@ -1,5 +1,7 @@
 #include "water.h"
 
+#include "cinematic.h"  // [cinematic]
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -584,7 +586,15 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   float grain = max(length(ddx(xz)), length(ddy(xz)));  // (the water one pixel covers)
   float oceanCalm = (0.35 + 0.65 * water.r) * saturate((surfaceColor.w - WorldAt(i.position.xy, depthBehind).y) / 2.5 + 0.15);
 #if SURF
-  oceanCalm *= lerp(0.4, 1, surfField.SampleLevel(samplerLinearClamp, (xz - surfArea.xy) * surfArea.zw, 0).a);
+  // ([seastrip] past the map's edge the field has nothing: its last row, held, drew a strip of calm sea with dead straight
+  // sides behind an island that stands at the edge; mirrored there, as the map's waviness is, and with a sculpted surround
+  // (surfLook3.z), whose coasts are not the map's mirrored, the open sea 64 units out)
+  float2 past = max(-xz, xz - mapSize.xy);
+  float outThere = max(past.x, past.y);
+  float2 readAt = outThere > 0 ? MirrorUv(xz * mapSize.zw) * mapSize.xy : xz;  // (on the map: the very place, as before)
+  float openSea = surfField.SampleLevel(samplerLinearClamp, (readAt - surfArea.xy) * surfArea.zw, 0).a;
+  if (surfLook3.z > 0) openSea = lerp(openSea, 1, smoothstep(0, 64, outThere));
+  oceanCalm *= lerp(0.4, 1, openSea);
 #endif
   OceanHere ocean = OceanAt(xz, ddx(xz), ddy(xz), oceanCalm, oceanLook2.z * lerp(1.0, 2.0, saturate(-toPixel.y * 2.5)));
   [branch] if (oceanLook.w > 0.5) {  // (a view for checking, Ocean::view)
@@ -922,7 +932,7 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   // in the original
   OceanHullNear hull = OceanHullAt(xz);
   {
-    float ground = OceanGround(bedBent.xz, mapSize.xy);
+    float ground = OceanSeaGround(bedBent.xz, mapSize.xy);  // [seastrip]
     float standing = saturate((bedBent.y - ground - 0.5) / 0.4) * saturate((surfaceColor.w - ground - 0.6) / 1.5) *
                      saturate(1 - OceanHullAt(bedBent.xz).away / 0.3);  // (what lies behind the water is a riding hull's)
     float murk = standing * (1 - exp(-through / 0.12));
@@ -942,7 +952,9 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   // a still pad of white the hull's width read as the hull floating on it)
   float openHull;
   {
-    float ground = OceanGround(bed.xz, mapSize.xy);
+    // ([seastrip] past the edge the surround's ground; without a surround the edge's held, as before: the mirrored shores have no
+    // band toned down for them, [surshore], and would get it whole)
+    float ground = gridInfo.w > 0 ? OceanSeaGround(bed.xz, mapSize.xy) : OceanGround(bed.xz, mapSize.xy);
     openHull = saturate((bed.y - ground - 0.5) / 0.4) * saturate((surfaceColor.w - ground - 0.6) / 1.5);
     edge *= 1 - openHull;
   }
@@ -1506,6 +1518,7 @@ gfx::Pipeline Water::ModernPipeline(bool ripples, std::string* error, bool winte
                        "#define SAMPLES " + std::to_string(gSceneSamples) + "\n" + kViewShaderBlock + RayShaders() + kLightingShaderBlock +
                        kGlintShaderBlock + (winter ? kWinterWaterShaderBlock : "") + (surf ? kSurfShaderBlock : "") + (ocean ? kOceanShaderBlock : "") +
                        kModernShader;
+  ApplyCinematic(&modern, CinematicPart::kWater);  // [cinematic] (nothing when off)
   gfx::PipelineDesc pd;
   pd.name = winter ? (ripples ? "water, modern, ripples, winter" : "water, modern, winter") : ripples ? "water, modern, ripples" : "water, modern";
   if (surf) pd.name = winter ? (ripples ? "water, modern, ripples, winter, surf" : "water, modern, winter, surf") : ripples ? "water, modern, ripples, surf" : "water, modern, surf";

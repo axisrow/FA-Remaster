@@ -48,6 +48,17 @@ namespace sound {
 class SoundSystem;
 }
 
+// The renderer's suggested settings for this card (Config::suggestedPreset; WorldPicture::PresetSuggestion): the option keys'
+// values (remaster_preset, texture_level, shadow_quality), the reason in words; [speedtest] pending (the card's speed test under
+// way: ask again), cardMs / cardMsNow (about how long the card takes for the world's picture with the preset suggested / the
+// one set, milliseconds; below 0: not known).
+struct PresetAdvice {
+  int preset = -1, textureLevel = 0, shadowQuality = 3;
+  std::string reason;
+  bool pending = false;
+  float cardMs = -1, cardMsNow = -1;
+};
+
 // One client of a network game (GetSessionClients, CWldUiInterface 0x88d540: name, uid, connected, ping, quiet, local,
 // authorizedCommandSources, ejectedBy).
 struct SessionClient {
@@ -101,6 +112,28 @@ struct ReadyUnitViews {
   uint32_t tick = 0;         // its tick then (after the beat)
   int reconArmy = 0;         // each view's `recon` is for this army (1-based; 0: none, an observer's)
   bool fresh = false;
+  // The units' states the interface wants copied at that sync (RefreshUnitCopies), read on the beats' thread too
+  // (2026-12-12: 0.7 ms a beat of the frames' thread at 2,800 units): `asked` is what the interface expects to need at
+  // the next sync, by rising id, written at each sync; `states` those units' as the beat left them, in the same order.
+  // A unit the interface needs and did not ask for is read at the sync, as all were before.
+  struct Asked {
+    uint32_t id = 0;
+    bool restrictions = false;  // it builds: what it may not build too
+  };
+  struct State {
+    uint32_t id = 0;
+    bool there = false;         // UnitStateOf's answer
+    bool restrictions = false;  // `restricted` was read
+    UnitStateView state;
+    std::vector<std::string> restricted;  // UnitRestrictedBlueprints
+  };
+  std::vector<Asked> asked;
+  std::vector<State> states;
+  // The units that went with their upgrade made, as (old id, new id) in the order they went (sim/sim_view.h
+  // UpgradeHandOvers, Sim::collectUpgrades; ui request 98): taken between beats with each beat's sync
+  // (GameSession::TakeBeatSync), only while there is an interface to give it to, and emptied by RefreshUserUnits,
+  // which hands a selected one's place in the selection and its control groups to the unit it became.
+  std::vector<std::pair<uint32_t, uint32_t>> handOvers;
 };
 
 class UserState {
@@ -134,6 +167,7 @@ class UserState {
     std::string userDir;
     std::function<bool(lua_State* L, const std::string& file, std::string* why)> launchReplay;
     std::function<std::string()> currentReplay;
+    std::function<void(const std::string& bytes)> replayCopied;  // (CopyCurrentReplay: the file's bytes as kept)
     // Saved games (GameSession::AskSave, AskLoad). Unset: this program saves and loads none.
     std::function<bool(const std::string& file, std::string sync, std::string state, std::function<void(bool, const std::string&)> done,
                        std::string* why)>
@@ -168,8 +202,15 @@ class UserState {
     // graphics-memory strip). Unset, or false from it: none known.
     std::function<bool(double* totalMB, double* budgetMB, double* usedMB)> cardMemoryNow;
     // The renderer's suggestion for this card (GameSession::SuggestedPreset; moho64ui_SuggestedPreset, the Options'
-    // recommendation). Unset, or false from it: none known.
-    std::function<bool(int* preset, int* textureLevel, int* shadowQuality, std::string* reason)> suggestedPreset;
+    // recommendation). Unset, or false from it: none known. [speedtest] `presetNow` the Remastered Preset set (for
+    // cardMsNow); PresetAdvice below.
+    std::function<bool(int presetNow, PresetAdvice* advice)> suggestedPreset;
+    // [speedtest] The card's speed test (GameSession::StartSpeedTest and the others; ui/REQUESTS.md 97): unset, start
+    // false: none (no picture drawn into the window).
+    std::function<bool()> startSpeedTest;
+    std::function<void()> stopSpeedTest;
+    std::function<std::string()> speedTestText;
+    std::function<bool(const std::string& text)> setSpeedTest;
     // The scripts' clock (CurrentTime, GetSystemTimeSeconds) runs on while a frame's scripts run, as the
     // original's GetSystemTimer does (FA exe 0x955730, which both read): on in a live window; off in a test
     // run, whose clock goes in fixed frame steps.
@@ -502,6 +543,8 @@ void RegisterSessionBindings(lua_State* L);
 void RegisterUserUnitBindings(lua_State* L);
 void RefreshUserUnits(lua_State* L);
 void CheckForNecessaryUIRefresh(lua_State* L);
+// The script's command mode ended, not cancelled (worldview.cpp; IUIManager::UI_EndCommandMode 0x83e080).
+void EndScriptCommandMode(lua_State* L);
 // A command's id as the original hands it to scripts: a SIGNED int made a Lua number (a float). GetCommandQueue's "ID"
 // (FAF's patch: SetInteger, FA exe 0x129115c) and commandgraph.lua's OnCommandDragEnd(event, cmdId) (Call_ObjectInt,
 // 0x823f94). So an engine-made command's id 0x80000000 | index comes out negative and rounded to 24 bits, there too.
@@ -1012,6 +1055,10 @@ struct FrameTimes {
   double simLuaKB = 0;   // the simulation's Lua heap after the last beat (lua_getgccount; the stats overlay)
   // the game's beats: the simulation's own, the picture's per-beat update, the sounds
   double simBeats = 0, pictureBeats = 0, soundBeats = 0;
+  // the beat's sync to the interface's scripts (UserState::DeliverSync), in its parts: the units' objects and the copies
+  // from the simulation, the sync's table read, OnSync and the panels' refresh, OnBeat; and the whole most of one beat
+  double syncUnits = 0, syncRead = 0, syncScripts = 0, syncBeat = 0;
+  double soundBeatMost = 0, syncMost = 0;  // (since the program's start: RestartFrameStats sets them to 0)
   int beats = 0;
 };
 FrameTimes& Times();
@@ -1055,10 +1102,19 @@ struct LongFrameLog {
   float cardMs = -1;  // this frame's: the card's time the world's picture last gave (below 0: no picture drawn)
   LongFrameLimit limit;  // (the window's lines)
   std::thread::id thread;  // the window's
-  std::vector<std::pair<const char*, double>> notes;  // this frame's: what (a name that stays), ms
-  void Note(const char* what, double ms) {
-    if (thresholdMs > 0 && ms >= 0.5 && std::this_thread::get_id() == thread) notes.emplace_back(what, ms);
+  struct Entry {
+    const char* what;  // (a name that stays)
+    double ms;
+    int leftMB = -1;  // a Lua collection's: the heap left after it, the size of the next one's work (below 0: none)
+    std::string Text() const;  // "what", or "(what, 123 MB left)"
+  };
+  std::vector<Entry> notes;  // this frame's
+  // The list lives as long as the program, and a note may come while this thread works in the game's own block of
+  // memory (core/sim_heap.h): the list grows outside it (Add), and a name given here must not lie in it.
+  void Note(const char* what, double ms, int leftMB = -1) {
+    if (thresholdMs > 0 && ms >= 0.5 && std::this_thread::get_id() == thread) Add(what, ms, leftMB);
   }
+  void Add(const char* what, double ms, int leftMB);
   // While a launch loads (GameSession: BeginLoad to FinishLoad): what the renderer noted off the frames' thread
   // (render/hitch_log.h: its pipelines made in the background, the map opening behind's models and textures), which a
   // frame's line leaves out; summed by kind, the longest kept, for one line at the load's end (Chris's big test,
@@ -1093,6 +1149,11 @@ void LongFramesInWindow();
 // state is made on the loading thread (main.cpp), and what its scripts do there that touches what the main thread
 // owns waits for it or is left out (the sound system's language, the profile's counts).
 bool OnMainThread();
+// For the tests: a whole Lua collection of `sim`'s state on this thread while it works in the game's block, by the
+// call a beat or a paused beat run on this thread makes (Sim::CollectorStep; here asked to finish the cycle), noted in
+// an empty list. Gives the note's text and whether the list and the names in it lie outside the block ("" and false when nothing was noted: the log off, or
+// under 0.5 ms).
+std::string LongFrameCollectionForTests(Sim& sim, bool* outside);
 double BeatThreadGcMs();  // the Lua collections on the beats' thread so far, in ms (with MOHO64UI_LONG_FRAMES)
 // The graphics card's time per frame of a game's world picture, for the first-start graphics check (this program's
 // own, not the original's: ui/data/hook/lua/ui/game/gamemain.lua; Chris, 2026-10-18: "if the PC can't hold 60 fps,
