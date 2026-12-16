@@ -18,6 +18,7 @@
 
 #include "effect_try.h"
 #include "gfx.h"
+#include "kept_particles.h"  // [partkeep]
 #include "linalg.h"
 #include "state_hash.h"  // [fxthreads]
 #include "textures.h"
@@ -127,6 +128,10 @@ class FxMirror;  // [fxmirror] fx_mirror.h
 class Particles {
  public:
   Particles(gfx::Device* device, const moho::Vfs* vfs, TextureCache* textures) : device_(device), vfs_(vfs), textures_(textures) {}
+  ~Particles();  // [keepdefault] (the kept particles' card buffer let go of: a world made by WorldPicture::Open sits on the
+                 // real device, which only a LoadingDevice's LetGo would have cleared)
+  Particles(const Particles&) = delete;
+  Particles& operator=(const Particles&) = delete;
   bool Init(std::string* error);
 
   // The map's water, for emitters that keep to its surface: its level, and the ground's height at a
@@ -173,7 +178,13 @@ class Particles {
   // or neither) as Move takes them, `hidden` as Hide; null: left as they are.
   // `jumped` ([fxstill]): it was not placed for some frames and is put where it belongs now: it starts there, not along
   // the way from where it was left (as one seen again, Hide).
-  bool Placed(uint32_t emitter, const Vec3* position, const Quat* orientation, const bool* hidden, bool jumped = false);
+  // `farCutoff` ([fxfar]), when asked for: the cutoff past which this emitter throws nothing and nothing else asks where it
+  // is either; 0 where there is none, where it still has particles to give birth to, or where its light is read (HotEmitters).
+  bool Placed(uint32_t emitter, const Vec3* position, const Quat* orientation, const bool* hidden, bool jumped = false, float* farCutoff = nullptr);
+  // [fxfar] That emitter stays where it is while what it hangs on may move on, until it is Placed again. Should a view see it
+  // meanwhile (a camera that leaps, a view just opened: the one who left it judged by the frame before), it waits: it throws
+  // nothing from the old place, and makes its last ticks up, as any that was out of sight, once it is Placed.
+  void Left(uint32_t emitter);
   // [fxstill] Does that emitter throw particles only where a view sees it (its blueprint's EmitIfVisible)?
   bool EmitsOnlySeen(uint32_t emitter) const;
   // [heldworld] How long an emitter of that blueprint has something to show, in ticks from its start: its own lifetime and
@@ -231,6 +242,19 @@ class Particles {
   // Before Draw, when the smoke's shadow is drawn first: drops what is over and hands the rest to the card (Draw
   // does it itself otherwise). Then the smoke as the sun sees it, into the current pass (the smoke's shadow map's,
   // smoke.h), with the map's view.
+  // [gatherpool] On how many threads: 1 on the frames' alone, n that many runs of the work, 0 as many as the pool has threads
+  // and the frames' (from 8,192 particles kept on). What comes out is the same to the byte: each set is gone through by one
+  // thread, and each lands where it did. The viewer's --gather-threads.
+  int gatherThreads = 0;
+  // [partkeep] (kept_particles.h) The particles stay on the card from frame to frame, and only the newborn are sent: a large
+  // battle's are 20 MB, written anew each frame without it and read from main memory by every pass that draws them. The
+  // picture is the same. As before where the device has no card buffers, and, until the next Clear, once more of them lived than
+  // fit that way (some 1.5 million) or no buffer could be made.
+  // liveParticles then counts a few that are over too. The viewer's --particles-kept. MOHO64_DEBUG_PARTKEEP: what lies on
+  // the card held against what lives, each frame.
+  // [keepdefault] on by default from 12-15 (late in replay 42 from far up: the frame's thread -2.25 / -2.0 ms, the card 8.1 -> 5.3 ms;
+  // the pictures the same; MOHO64_DEBUG_PARTKEEP 0 sets differ late in it). The viewer's --no-particles-kept as before.
+  bool keepOnCard = true;
   void Gather();
   void DrawSmokeShadow(const View& sunView);
   // [fxmirror] The particles as the water mirrors them (World::waterFxMirror; fx_mirror.h): before Draw, into the
@@ -355,6 +379,7 @@ class Particles {
   struct Set {  // the particles of one blueprint: one texture, one ramp, one way of blending
     const EmitterBlueprint* blueprint = nullptr;
     std::vector<Particle> particles;
+    KeptParticles<Particle>::Place place;  // [partkeep]
   };
   struct Pending {  // [emitahead] a particle thrown for a moment still to come
     Particle p;
@@ -380,6 +405,7 @@ class Particles {
     float carry = 0;     // the fraction of a particle left over from the last tick
     bool stopped = false;
     bool hidden = false;
+    bool left = false;  // [fxfar] (Left)
     // curves a script set on this emitter in place of its blueprint's (SetCurve)
     std::vector<std::pair<EmitterCurve EmitterBlueprint::*, EmitterCurve>> curves;
   };
@@ -401,6 +427,19 @@ class Particles {
   TextureCache* textures_;
   gfx::Pipeline pipelines_[4];  // alpha, darkening, adding, premultiplied
   gfx::Buffer buffer_;
+  // [partkeep] the card's own buffer of them, and which of the two this frame's draws read
+  gfx::Buffer cardBuffer_, drawn_;
+  KeptParticles<Particle> kept_;
+  std::vector<KeptParticles<Particle>::Set> keptSets_;
+  std::vector<KeptParticles<Particle>::Range> keptSend_;
+  std::vector<gfx::BufferRange> keptRanges_;
+  bool keeping_ = false;             // (the last Gather was GatherKept's)
+  std::vector<Particle> keptCheck_;  // (checks: what lies on the card)
+  std::vector<std::vector<Particle>> keptBefore_;  // (checks: each set's that live, by its particles before Step)
+  uint64_t keptFrames_ = 0, keptSent_ = 0, keptLive_ = 0, keptFaults_ = 0, keptNot_ = 0;
+  bool keptGivenUp_ = false;
+  bool GatherKept();
+  void CheckKept();
   // lit smoke and heat shimmer (made the first time they are wanted)
   gfx::Pipeline litPipelines_[2];  // alpha, premultiplied
   gfx::Pipeline shadowPipeline_, heatPipeline_;
@@ -433,7 +472,6 @@ class Particles {
   std::vector<Set*> order_;  // the sets in drawing order
   std::vector<Emitter> emitters_;
   std::unordered_map<uint32_t, size_t> index_;  // emitter id -> its place in emitters_
-  std::vector<float> rows_;
   std::vector<std::pair<size_t, size_t>> spans_;  // per set of order_, from the last Draw: first row, particle count
   bool bending_ = false;
   void DrawSets(const View& view, int pass, gfx::Texture behind, gfx::Texture sceneDepth, float zNear);

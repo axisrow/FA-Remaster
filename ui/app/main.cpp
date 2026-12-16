@@ -817,6 +817,7 @@ int main(int argc, char** argv) {
   // The game's sounds, for the front end's state and a game's alike. Only a live window plays
   // them aloud; a run without a window mixes them when a test asks.
   ui::sound::SoundSystem sounds(&vfs);
+  if (const char* trace = std::getenv("MOHO64UI_SOUND_TRACE")) sounds.StartTrace(trace);  // (for tests: user/sound_trace.h)
   cfg.sound = &sounds;
   // The remastered sounds (the Sound tab's Sounds): by the book that comes with the program, what is made kept in the player's folder;
   // or by a book named (Takumi's sounds.json), read again whenever it changes, what is made beside it.
@@ -891,6 +892,7 @@ int main(int argc, char** argv) {
   // (the replay put out to its disk first: the report copies the file as it is, report.cpp; the Replay dialog's copy
   // gains by it too)
   cfg.currentReplay = [&session]() { session.FlushReplay(); return session.currentReplay; };
+  cfg.replayCopied = [&session](const std::string& bytes) { session.KeepPlayedMoments(bytes); };  // (its moments with it)
   // (the replay proof: moho64ui_ReplayProof("state"), the replay timeline's line and the tests; GameSession::ReplayProofNow)
   cfg.replayProofState = [&session](lua_State* L) { session.PushReplayProof(L); };
   cfg.gameWarnings = [&session]() { return session.GameWarnings(); };  // (the report's warnings.txt)
@@ -919,9 +921,15 @@ int main(int argc, char** argv) {
   cfg.recoverDevice = [&session](const std::string& mode, std::string* why) { return session.AskDeviceRecovery(mode, why); };
   cfg.deviceState = [&session](lua_State* L) { session.PushDeviceState(L); };
   cfg.cardMemoryNow = [&session](double* total, double* budget, double* used) { return session.CardMemoryNow(total, budget, used); };
-  cfg.suggestedPreset = [&session](int* preset, int* texture, int* shadow, std::string* reason) {
-    return session.SuggestedPreset(preset, texture, shadow, reason);
+  cfg.suggestedPreset = [&session](int presetNow, ui::PresetAdvice* a) {
+    return session.SuggestedPreset(presetNow, &a->preset, &a->textureLevel, &a->shadowQuality, &a->reason, &a->pending, &a->cardMs,
+                                   &a->cardMsNow);
   };
+  // [speedtest] (ui/REQUESTS.md 97: moho64ui_StartSpeedTest and the others, the first start's advice)
+  cfg.startSpeedTest = [&session] { return session.StartSpeedTest(); };
+  cfg.stopSpeedTest = [&session] { session.StopSpeedTest(); };
+  cfg.speedTestText = [&session] { return session.SpeedTestText(); };
+  cfg.setSpeedTest = [&session](const std::string& text) { return session.SetSpeedTest(text); };
   // (checks: MOHO64UI_CARD_IMITATION=<MB>: a smaller card imitated by the session's pictures, GameSession::cardImitationMB)
   if (const char* mb = std::getenv("MOHO64UI_CARD_IMITATION")) session.cardImitationMB = std::atoi(mb);
 
@@ -1897,11 +1905,11 @@ int main(int argc, char** argv) {
         // (with MOHO64UI_LONG_FRAMES set: what ran long in it, as a window's long frames are told: the engine functions
         // the scripts called, the host's parts, a Lua collection; the six longest)
         std::string inIt;
-        std::vector<std::pair<const char*, double>>& notes = ui::LongFrames().notes;
-        std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::vector<ui::LongFrameLog::Entry>& notes = ui::LongFrames().notes;
+        std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b) { return a.ms > b.ms; });
         for (size_t i = 0; i < notes.size() && i < 6; ++i) {
           char one[200];
-          std::snprintf(one, sizeof one, "%s%s %.0f", i ? ", " : "; in it: ", notes[i].first, notes[i].second);
+          std::snprintf(one, sizeof one, "%s%s %.0f", i ? ", " : "; in it: ", notes[i].Text().c_str(), notes[i].ms);
           inIt += one;
         }
         Logf(LogLevel::Info, "moho64ui: a long frame: %.0f ms (frame %d: the interface's frame %.0f ms, round the beat %.0f ms%s)%s", frameMs + roundBeatMs,
@@ -1925,6 +1933,7 @@ int main(int argc, char** argv) {
   // (the program closes: CScApp::Destroy writes the preferences; in a jump back held before the new interface is there,
   // the game's were written when it went, and the front end shown holds older ones)
   if (!(session.Rewinding() && !game)) ui::SavePreferencesOf(shown->L());
+  session.CloseReplayFile();  // (the program ends in a game: its replay is whole, its moments kept as at the game's end)
   for (const auto& line : session.Status()) Logf(LogLevel::Info, "moho64ui: session: %s", line.c_str());
   if (dumpUi) shown->ui().Dump();
   if (!screenshot.empty()) {  // draw the head once and save the picture

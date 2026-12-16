@@ -351,13 +351,13 @@ void DoCollisionsFor(Sim& sim, Unit* self, const std::vector<Hit>& hits) {
     const bool later = sim.DeferringScripts();
     if (fOther > 0.1f && flagOk(self, o) && !Immobile(self)) {
       const Vec3 imp{d.x * mag * fOther, d.y * mag * fOther, d.z * mag * fOther};
-      if (later) sim.DeferAction([self, imp] { AddImpulse(self, imp); });
+      if (later) sim.DeferImpulse(self, imp);
       else AddImpulse(self, imp);
     }
     if (fSelf > 0.1f && flagOk(o, self) && !Immobile(o)) {
       // (-0.0 - d: 0x598171 loads -0.0 from 0xe4f748, so a +0 part of d gives -0 here)
       const Vec3 imp{(-0.0f - d.x) * mag * fSelf, (-0.0f - d.y) * mag * fSelf, (-0.0f - d.z) * mag * fSelf};
-      if (later) sim.DeferAction([o, imp] { AddImpulse(o, imp); });
+      if (later) sim.DeferImpulse(o, imp);
       else AddImpulse(o, imp);
     }
   }
@@ -1473,6 +1473,14 @@ void SteeringTickUnits(Sim& sim, const std::vector<Unit*>& all) {  // (brain+0xa
     std::optional<wtrap::Phase> trap;  // (MOHO64_PAR_WRITETRAP: the turns; the snapshot before and the commit after are serial)
     if (wtrap::On()) trap.emplace(sim.tick(), "steering");
     sim.RunTurns("steering", all.size(), [&](size_t i) {
+      if (i + 3 < all.size()) {  // (a hint: addresses in the unit itself only)
+        const Unit* n = all[i + 3];
+        __builtin_prefetch(&n->id);
+        __builtin_prefetch(&n->blueprint);
+        __builtin_prefetch(&n->motion);
+        __builtin_prefetch(&n->motion.nav);
+        __builtin_prefetch(&n->position);
+      }
       Unit* u = all[i];
       wtrap::Turn trapTurn(u);
       tl_steerTurn = u;

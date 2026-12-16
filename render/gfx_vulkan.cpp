@@ -22,6 +22,7 @@
 //   a scene is bound in a texture's binding of set 0 as an acceleration structure descriptor.
 
 #include "card_memory.h"  // (photofix2)
+#include "frame_pages.h"  // [framepages]
 #include "gfx.h"
 #include "marks.h"
 
@@ -641,6 +642,13 @@ class VulkanDevice final : public Device {
     std::lock_guard<std::mutex> lock(backgroundMutex_);
     return rec->background->stage == BackgroundPipeline::Made || rec->background->stage == BackgroundPipeline::NotMade;
   }
+  bool PipelineMade(Pipeline pipeline) override {  // [speedtest]
+    const PipelineRec* rec = Find(pipeline);
+    if (!rec) return false;
+    if (!rec->background) return rec->pipeline ? true : false;
+    std::lock_guard<std::mutex> lock(backgroundMutex_);
+    return rec->background->stage == BackgroundPipeline::Made;
+  }
   std::unique_ptr<Prepared> PrepareTexture(const TextureDesc& desc) override;  // [spikes]
   Texture FinishTexture(std::unique_ptr<Prepared> prepared) override;
   std::unique_ptr<Prepared> PrepareBuffer(const BufferDesc& desc) override;
@@ -683,7 +691,9 @@ class VulkanDevice final : public Device {
   void DrawIndexed(uint32_t indexCount, uint32_t firstIndex, int32_t baseVertex, uint32_t instances) override;
   // [gpuscenery] card buffers and indirect draws (gfx.h)
   bool IndirectDraws() const override { return true; }
+  uint64_t MostShaderBufferBytes() const override { return props_.limits.maxStorageBufferRange; }  // [keepdefault]
   void UpdateBufferRange(Buffer buffer, uint32_t offset, const void* data, uint32_t size) override;
+  bool UpdateBufferRanges(Buffer buffer, const BufferRange* ranges, size_t count) override;  // [partkeep]
   void DrawIndexedIndirect(Buffer arguments, uint32_t offset) override;
   void EndFrame(std::vector<uint8_t>* capture, bool present) override;
   void Mark(const char* name) override;
@@ -994,9 +1004,7 @@ class VulkanDevice final : public Device {
     VkFence done = VK_NULL_HANDLE;
     VkSemaphore acquired = VK_NULL_HANDLE;
     VkSemaphore acquired2 = VK_NULL_HANDLE;  // (frame generation: the image the picture made between goes into)
-    std::vector<Page> pages;  // dynamic buffers and staging of UpdateTexture
-    size_t page = 0;
-    VkDeviceSize offset = 0;
+    FramePages<Page> pages;  // dynamic buffers and staging of UpdateTexture ([framepages])
     // the frame's constants (uniform buffers): pages, each with its set (made again each frame), the
     // next one taken when one is full
     std::vector<Page> constantPages;
@@ -1311,7 +1319,7 @@ VulkanDevice::~VulkanDevice() {
   for (Frame& f : frames_) {
     Collect(f.garbage);
     Collect(f.later);
-    for (Page& p : f.pages) vkDestroyBuffer(device_, p.buffer, nullptr);
+    f.pages.ForEach([&](Page& p) { vkDestroyBuffer(device_, p.buffer, nullptr); });
     for (Page& p : f.constantPages) vkDestroyBuffer(device_, p.buffer, nullptr);
     for (RecorderRoom& r : f.recorders) {  // [mcrec]
       for (Page& p : r.constantPages) vkDestroyBuffer(device_, p.buffer, nullptr);
@@ -2884,37 +2892,26 @@ void VulkanDevice::Transition(TextureRec* t, VkImageLayout to) {
 // --- memory for the frame: constants, dynamic buffers, staging ---
 
 Span VulkanDevice::Allocate(VkDeviceSize size, VkDeviceSize align) {
-  Frame& f = frames_[cur_];
-  for (;;) {
-    if (f.page < f.pages.size()) {
-      Page& p = f.pages[f.page];
-      const VkDeviceSize at = (f.offset + align - 1) / align * align;
-      if (at + size <= p.size) {
-        f.offset = at + size;
-        return {p.memory.mapped + at, p.buffer, at};
-      }
-      ++f.page;
-      f.offset = 0;
-      continue;
-    }
-    Page p;
-    p.size = std::max<VkDeviceSize>(16ull << 20, (size + 0xffff) & ~VkDeviceSize{0xffff});
+  const auto at = frames_[cur_].pages.Take(size, align, size_t{16} << 20, [this](size_t bytes, Page* p) {  // [framepages]
+    p->size = bytes;
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bci.size = p.size;
+    bci.size = bytes;
     bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (rayTracing_)  // (a scene's instances are written here, and read by its build)
       bci.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    if (vkCreateBuffer(device_, &bci, nullptr, &p.buffer) != VK_SUCCESS) return {};
+    if (vkCreateBuffer(device_, &bci, nullptr, &p->buffer) != VK_SUCCESS) return false;
     VkMemoryRequirements req;
-    vkGetBufferMemoryRequirements(device_, p.buffer, &req);
-    if (!memory_.Get(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true, &p.memory)) {
-      vkDestroyBuffer(device_, p.buffer, nullptr);
-      return {};
+    vkGetBufferMemoryRequirements(device_, p->buffer, &req);
+    if (!memory_.Get(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true, &p->memory)) {
+      vkDestroyBuffer(device_, p->buffer, nullptr);
+      return false;
     }
-    vkBindBufferMemory(device_, p.buffer, p.memory.memory, p.memory.offset);
-    f.pages.push_back(p);
-  }
+    vkBindBufferMemory(device_, p->buffer, p->memory.memory, p->memory.offset);
+    return true;
+  });
+  if (!at.page) return {};
+  return {at.page->memory.mapped + at.offset, at.page->buffer, at.offset};
 }
 
 // --- uploads ---
@@ -3043,18 +3040,20 @@ Buffer VulkanDevice::CreateBuffer(const BufferDesc& desc) {
       return {};
     }
     vkBindBufferMemory(device_, rec.buffer, rec.memory.memory, rec.memory.offset);
-    VkBuffer staging;
-    Allocation stagingMemory;
-    if (!StagingBuffer(desc.size, &staging, &stagingMemory)) {
-      vkDestroyBuffer(device_, rec.buffer, nullptr);
-      memory_.Free(rec.memory);
-      return {};
+    if (desc.data || !desc.blank) {
+      VkBuffer staging;
+      Allocation stagingMemory;
+      if (!StagingBuffer(desc.size, &staging, &stagingMemory)) {
+        vkDestroyBuffer(device_, rec.buffer, nullptr);
+        memory_.Free(rec.memory);
+        return {};
+      }
+      if (desc.data) std::memcpy(stagingMemory.mapped, desc.data, desc.size);
+      else std::memset(stagingMemory.mapped, 0, desc.size);
+      VkBufferCopy copy{0, 0, desc.size};
+      vkCmdCopyBuffer(UploadCommands(), staging, rec.buffer, 1, &copy);
+      KeepStaging(staging, stagingMemory, desc.size);
     }
-    if (desc.data) std::memcpy(stagingMemory.mapped, desc.data, desc.size);
-    else std::memset(stagingMemory.mapped, 0, desc.size);
-    VkBufferCopy copy{0, 0, desc.size};
-    vkCmdCopyBuffer(UploadCommands(), staging, rec.buffer, 1, &copy);
-    KeepStaging(staging, stagingMemory, desc.size);
   } else if (!desc.dynamic) {
     if (!desc.data || !desc.size) return {};
     rec.size = desc.size;
@@ -3139,6 +3138,38 @@ void VulkanDevice::UpdateBufferRange(Buffer buffer, uint32_t offset, const void*
   CardBarrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
               VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
   if (wasRendering) StartRendering(hadDepth);
+}
+
+bool VulkanDevice::UpdateBufferRanges(Buffer buffer, const BufferRange* ranges, size_t count) {  // [partkeep]
+  BufferRec* rec = Find(buffer);
+  if (!rec || rec->kind != BufferKind::Card || !inFrame_ || parallel_) return false;
+  size_t total = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const BufferRange& r = ranges[i];
+    if (!r.data || !r.size || ((r.offset | r.size) & 3u) || static_cast<uint64_t>(r.offset) + r.size > rec->size) return false;
+    total += r.size;
+  }
+  if (!total) return true;
+  const Span s = Allocate(total, 16);
+  if (!s.cpu) return false;
+  std::vector<VkBufferCopy> copies(count);
+  size_t at = 0;
+  for (size_t i = 0; i < count; ++i) {
+    std::memcpy(s.cpu + at, ranges[i].data, ranges[i].size);
+    copies[i] = {s.offset + at, ranges[i].offset, ranges[i].size};
+    at += ranges[i].size;
+  }
+  // (as UpdateBufferRange: outside a pass, what used the buffer before done first, what reads it after waiting)
+  const bool wasRendering = rendering_;
+  const bool hadDepth = renderingDepth_;
+  EndRendering();
+  CardBarrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+              VK_ACCESS_2_TRANSFER_WRITE_BIT);
+  vkCmdCopyBuffer(frames_[cur_].cmd, s.buffer, rec->buffer, static_cast<uint32_t>(count), copies.data());
+  CardBarrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+              VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+  if (wasRendering) StartRendering(hadDepth);
+  return true;
 }
 
 void VulkanDevice::DrawIndexedIndirect(Buffer arguments, uint32_t offset) {
@@ -4356,8 +4387,14 @@ void VulkanDevice::BeginFrame(const float clearColor[4]) {
   vertexBound_ = {};
   indexBound_ = {};
   // the frame's memory: its pages and constants from the start, its descriptor sets anew
-  f.page = 0;
-  f.offset = 0;
+  // ([framepages] the slot's frame is done on the card: pages long idle are let go of)
+  f.pages.Begin([&](Page& p) {
+    vkDestroyBuffer(device_, p.buffer, nullptr);
+    memory_.Free(p.memory);
+  });
+  size_t held = 0;
+  for (const Frame& each : frames_) held += each.pages.Bytes();
+  render::Mark("Vulkan: MB of main memory in the frames' upload pages", held >> 20, 0);
   render::Mark("Vulkan: texture sets in a frame", f.sets.size(), 8192);
   vkResetDescriptorPool(device_, f.descriptors, 0);
   f.sets.clear();

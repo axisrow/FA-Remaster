@@ -1234,12 +1234,14 @@ bool LandCellFits(Sim& sim, const Unit* u, int x, int z) {
   return nav.FootprintFits(nav.CellCaps(fp, x, z, true), fp, x, z) != 0;
 }
 
-bool LandFitsAtBp(Sim& sim, const Unit* u, float x, float z) {
-  const NamedFootprint& fp = Bp(u).footprint;
-  const int cx = static_cast<int>(std::nearbyint(x - std::max<int>(1, fp.sizeX) * 0.5f));
-  const int cz = static_cast<int>(std::nearbyint(z - std::max<int>(1, fp.sizeZ) * 0.5f));
+bool LandFitsAtBpCell(Sim& sim, const NamedFootprint& fp, int cx, int cz) {
   Navigation& nav = sim.navigation();
   return nav.FootprintFits(nav.CellCaps(fp, cx, cz, true), fp, cx, cz) != 0;
+}
+
+bool LandFitsAtBp(Sim& sim, const Unit* u, float x, float z) {
+  const NamedFootprint& fp = Bp(u).footprint;
+  return LandFitsAtBpCell(sim, fp, LandFitsCellX(fp, x), LandFitsCellZ(fp, z));
 }
 
 bool LandNavFollowingSlot(const Unit* u) {
@@ -1700,6 +1702,15 @@ static void LandNavTickParallel(Sim& sim, const std::vector<Unit*>& all) {
   std::optional<wtrap::Phase> trap;  // (MOHO64_PAR_WRITETRAP: the turns; the snapshot before and the commit after are serial)
   if (wtrap::On()) trap.emplace(sim.tick(), "navigators");
   sim.RunTurns("navigators", all.size(), [&](size_t i) {
+    if (i + 3 < all.size()) {  // (a hint: addresses in the unit itself only, whose turn may run on another thread)
+      const Unit* n = all[i + 3];
+      __builtin_prefetch(&n->id);
+      __builtin_prefetch(&n->blueprint);
+      __builtin_prefetch(&n->destroyQueued);
+      __builtin_prefetch(&n->motion.air);
+      __builtin_prefetch(&n->motion.nav);
+      __builtin_prefetch(&n->position);
+    }
     Unit* u = all[i];
     wtrap::Turn trapTurn(u);
     tl_navTurn = u;

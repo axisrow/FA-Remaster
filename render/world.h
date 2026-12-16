@@ -31,6 +31,7 @@
 #include "exhausts.h"  // (unitsfx)
 #include "clouds.h"
 #include "debris.h"
+#include "lamp_rules.h"
 #include "motion.h"
 #include "movement_dust.h"
 #include "planet_air.h"
@@ -175,6 +176,17 @@ class World {
   // [hulls] A ship (its place at the water's level itself, not a hover unit above it) sits a little down in the sea, as deep as
   // a hull of its beam draws (RideWaves' own comment); `rode`: the bob it rode, `sunk`: how far it was sunk (null: not told).
   bool RideWaves(const Model* model, Vec3* position, Quat* orientation, Ocean::Bob* rode = nullptr, float* sunk = nullptr) const;
+  // [bobahead] (the zoomed-out view, 2026-12-13: some 130 ships' sums, 1.2 ms one after another) The bobs RideWaves will ask
+  // for in this frame, worked out on the pool before anything asks (Ocean::BobsAhead): the units' of a kind drawn before.
+  void RideAhead(const Frame& frame);
+  std::vector<Ocean::BobAsk> rideAsks_;
+  // [unitwork] (unit_work.cpp) The looks the units' loop (AddFrame) hands each unit to that keep a state of their own and
+  // look at nobody else's: the deep tracks; the movement dust; what is on the water (ripples, spray, wakes, what floats);
+  // the lamps. 1 (the default until its gain is measured): each asked unit by unit in the loop, as before; 0: the loop
+  // writes down what it would have asked, and after it each look goes through that list by itself, in the loop's order,
+  // all of them at the same time on the pool: the same calls in the same order for each of them, so the same picture.
+  // MOHO64_DEBUG_UNITWORK: both ways every frame, and what they leave behind compared (viewer --unit-threads).
+  int unitThreads = 0;  // [thrdefault] (see Ocean::bobThreads)
   // [rideseen] (the cost map of 2026-12-04: the waves summed under every floating unit of a full late game were about
   // 5 ms of a frame, most of them under ships no view shows) Only what floats in or near one of the last frame's views
   // rides the waves: within its own size and kRideMargin of a view's bounds, so that a hull at the picture's edge, its
@@ -184,6 +196,9 @@ class World {
   bool rideUnseen = false;
   static constexpr float kRideMargin = 40.0f;
   bool RideSeen(Vec3 position, float size) const;
+  // [fxfar] Is that place farther than an emitter's LODCutoff from this frame's view and each of the last frame's, by a tenth
+  // and 10 units more? With no view kept yet: no.
+  bool PastCutoff(Vec3 position, float cutoff) const;
   std::vector<View> rideViews_;  // the last frame's views (world_picture.cpp, beside the particles' frameViews)
   // [hulls] A ship RideWaves sank into the lifted sea, listed for where the waves meet its hull (Ocean::AddHull: the water's
   // white wash round it and the hull under the surface hidden; hull_wash.h): `id` the same from frame to frame (its speed is
@@ -557,6 +572,9 @@ class World {
   // squares' rule no longer by the order the units come in (buildings first, then lamps lit the frame before, then by the
   // unit's number), and a lamp keeps its shadow map while another is not clearly nearer (Lights::steady). Off: as before.
   bool steadyLamps = true;
+  // [beside] The small lights' sums (Lights::Build) done on a thread of their own while the frames' thread poses the models and
+  // builds the ray tracing scene. The same picture. Off (until timed): where they stand, as before. Viewer --lights-ahead.
+  bool lightsAhead = true;  // [thrdefault] (see Ocean::bobThreads)
   // [lightshade] The ground shadows the larger small lights (Lights::shade, lights.h: the review of 2026-11-09, light 11):
   // an explosion's flash, a nuke's or a big glow behind a ridge no longer lights the ground, the units, the smoke and the
   // mist on the ridge's near side. By the map's heights alone (a table per light, no rays): hills and ridges, with and
@@ -1449,6 +1467,7 @@ class World {
     double clock = -1;
     float speed = 0;
     uint32_t stamp = 0;
+    bool operator==(const HullSeen&) const = default;  // [unitwork] (its check)
   };
   std::unordered_map<uint32_t, HullSeen> hullsSeen_;
   uint32_t hullsSwept_ = 0;  // (the frame its forgotten ones were last looked for)
@@ -1747,6 +1766,20 @@ class World {
     return k.model;
   }
   std::vector<Pickable> pickables_;
+  // [pickonce] (ui request 95) UnitsAt's last answer, given again while the question, the units listed (pickables_: emptied,
+  // `pickablesStamp_` raised, and only added to until the next time) and the view they are looked at through are the same:
+  // the interface asks the same point some five times a frame. (Asked from the thread that draws, as all of the picking is.)
+  struct PickAnswer {
+    bool known = false;
+    uint32_t stamp = 0;
+    size_t listed = 0;
+    float x = 0, y = 0, tolerance = 0;
+    int width = 0, height = 0;
+    Mat4 viewProj;
+    std::vector<uint32_t> units;
+  };
+  mutable PickAnswer pickAnswer_;
+  uint32_t pickablesStamp_ = 0;
   float time_ = 0;
   float weatherTime_ = -1;  // when wet and snowLying were last moved on
   float tracksCovering_ = 0;  // this frame: how much of the trodden snow new snowfall covers again
@@ -1762,6 +1795,7 @@ class World {
     int trailCount = 0;
     double trailClock = 0;
     float odometer = 0;  // [wakes] how far it has gone in all (the remade wake's foam keeps its place on the water by it)
+    bool operator==(const Moving&) const = default;  // [unitwork] (its check)
   };
   std::unordered_map<uint32_t, Moving> moving_;
   // when each flash on a shield (a script's entity with such a mesh) was first seen, by the
@@ -1806,7 +1840,7 @@ class World {
   void LoadBrackets();
   void AddBrackets(int kind, Vec3 position, const Quat& orientation, const StrategicIcons::Kind& unit, const Model* model);
   int lampUnits_ = 0, lampUnitsBefore_ = 0;  // units whose lamps were lit this frame, and the frame before
-  std::unordered_map<uint64_t, uint32_t> lampSquares_;  // lamps lit this frame per small square of ground: beams, others
+  FlatMap<uint32_t> lampSquares_;  // lamps lit this frame per small square of ground: beams, others
   // [nightlight] (steadyLamps) the lamps of this frame as AddLamps placed them, lit by FlushLamps once all are in; each
   // keyed lamp's level (0 off .. 1 on) as it fades, and the frame's clock it was last moved on at
   struct PendingLamp {
@@ -1822,9 +1856,10 @@ class World {
     bool hull = false;     // [hullglow] a unit's own glow (shared with those it lies over: hullShare)
     float air = 1;         // [hullglow] its share in the air (Lights::Add)
     bool building = false; // [buildingglow] a structure's glow, by the structures' rule (shared with theirs alone)
+    bool operator==(const PendingLamp&) const = default;  // [unitwork] (its check)
   };
-  std::vector<float> hullField_;  // [hullglow] (hullShare) how many hull glows' worth of light lies on each square, FlushLamps
-  std::vector<float> hullBuildingField_;  // [buildingglow] the same, of the structures' glows alone
+  GlowShares glowShares_;  // [hullglow] (hullShare) the glows lit this frame and what each keeps, FlushLamps
+  std::vector<float> glowsShare_;
   void ShareHullGlows(const std::vector<uint8_t>& allowed, std::vector<float>* shares);
   std::vector<PendingLamp> pendingLamps_;
   // (FlushLamps' lists, kept from frame to frame: the lamps' order, which of them the crowded squares allow, the hull
@@ -1838,7 +1873,7 @@ class World {
     uint32_t seen = 0;  // (frameStamp_ it was last asked for)
     float share = -1;   // [glowsteady] its hull glow's share where glows overlap, eased (ShareHullGlows; -1: not yet)
   };
-  std::unordered_map<uint64_t, LampLevel> lampLevels_;
+  FlatMap<LampLevel> lampLevels_;  // (one not seen for two frames counts as gone: FlushLamps)
   double lampClock_ = -1;
   uint32_t lampStamp_ = 0;
   float lampUnitsSmooth_ = 0;  // lampUnitsBefore_ eased over frames (the most a unit lights, without steps)
@@ -1901,6 +1936,41 @@ class World {
   bool exhaustsNow_ = false;  // (unitsfx: the real exhausts this frame)
   bool exhaustsDrawn_ = false;  // [flames] (those, or the map tool's flame previews)
   void PressUnit(const FrameUnit& u, const Frame& frame, const std::string& blueprint, const Model* model, Vec3 position, const Quat& orientation);
+  // [unitwork] (unitThreads, above)
+  struct UnitAsk {
+    enum : uint8_t { Press = 1, Dust = 2, Spray = 4, Ripples = 8, Afloat = 16, Wake = 32, Hull = 64 };
+    const FrameUnit* unit = nullptr;
+    const std::string* blueprint = nullptr;
+    const Model* model = nullptr;
+    Vec3 at;
+    Quat turn;
+    Ocean::Bob rode;  // (how it rides the lifted waves: all 0, it does not)
+    uint8_t wants = 0;
+  };
+  struct LampAsk {
+    const Model* model = nullptr;
+    Vec3 at;
+    Quat turn;
+    Pose pose;
+    Vec3 color;
+    uint32_t id = 0;
+    bool building = false;
+  };
+  void BeginUnits(const Frame& frame);         // before the loop's first unit
+  void AskUnit(const UnitAsk& ask);            // now, or written down
+  void AskLamps(const LampAsk& ask);           // now, or written down
+  void WorkUnits();                            // what is written down, worked off (before the ground's heights change, too)
+  void EndUnits();                             // after the loop's last unit
+  void WorkUnit(const UnitAsk& ask, uint8_t which);  // what of `which` the unit wants, done
+  void WorkLamps(const LampAsk& ask);
+  void KnowTracks(const FrameUnit& u, const std::string& blueprint, const Model* model);  // (its kind's, all that reads files)
+  void LayWake(uint32_t id, const Model* model, Vec3 position, const Quat& orientation);
+  auto UnitState();                            // all that these looks change (the check's; unit_work.cpp alone)
+  void RunUnitWork();
+  const Frame* unitFrame_ = nullptr;           // (the frame whose loop is running)
+  std::vector<UnitAsk> unitAsks_;
+  std::vector<LampAsk> lampAsks_;
+  std::shared_ptr<void> unitWorkWas_;          // (the check: UnitState before the loop)
   bool wildlifeNow_ = false;  // (wildlife: something of it drawn this frame)
   // (the ground cover's plants: the map's cover read; where its trees stand; where the plants grow, Terrain's)
   bool plantsReady_ = false;

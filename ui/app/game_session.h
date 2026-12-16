@@ -23,6 +23,7 @@
 #include "draw/draw.h"
 #include "maui/world_source.h"
 #include "script/lua.hpp"
+#include "sound/sound_system.h"
 
 namespace moho {
 class CommandStream;
@@ -48,9 +49,6 @@ namespace moho::ui {
 class NetGameLink;
 struct NetEvents;
 
-namespace sound {
-class SoundSystem;
-}
 class ReplayTimelineSource;
 struct ReadyUnitViews;
 class Backdrop;
@@ -258,6 +256,11 @@ class GameSession {
   // thread waited for first, so that no Beat writes the file meanwhile): the report copies both files as they are
   // (report.cpp).
   void FlushReplay();
+  // The player keeps the game's replay under a name (`replay`: the file's bytes as copied): its moments, seen as it was
+  // played, are kept for when it is opened (user/replay_moments.h).
+  void KeepPlayedMoments(const std::string& replay);
+  // The game's replay file is closed, its moments kept with it: at the session's end, and when the program ends in a game.
+  void CloseReplayFile();
   // --- The replay proof (ours; the debugger's step A, Chris 2026-11-28: "seamless, always on, not felt"; the engine's
   // light fingerprint, src/sim/fingerprint.h GameFingerprint, docs/two-copies.md's last section). Every game that writes
   // its replay (LastGame.SCFAReplay) writes beside it `<the replay's whole name>.gfp` (LastGame.SCFAReplay.gfp): Write
@@ -482,7 +485,20 @@ class GameSession {
   // The settings the renderer suggests for this card (WorldPicture::SuggestedPreset: by its memory and ray tracing
   // alone, with the reason in words), for the Options' recommendation (Chris, 2026-11-17: "it should recommend
   // settings and if users want to use it but max is default"). False without a picture of the world on this thread.
-  bool SuggestedPreset(int* preset, int* textureLevel, int* shadowQuality, std::string* reason) const;
+  // [speedtest] (ui/REQUESTS.md 97) and by the card's speed once known: `presetNow` the Remastered Preset set (-1 or 5:
+  // Custom); `pending` the speed test is under way (ask again); `cardMs` / `cardMsNow` about how long the card takes for
+  // the world's picture with the preset suggested / with `presetNow`, milliseconds (below 0: not known).
+  bool SuggestedPreset(int presetNow, int* preset, int* textureLevel, int* shadowQuality, std::string* reason, bool* pending,
+                       float* cardMs, float* cardMsNow) const;
+  // [speedtest] The card's speed test (WorldPicture::StartSpeedTest; ui/REQUESTS.md 97), on the window's own picture only
+  // (the one drawn into the window: the test runs beside its frames): false without one. Asked by the first start's advice
+  // on the main menu (/moho64ui/lua/firstadvice.lua); a game's load stops one still running (BeginLoad).
+  bool StartSpeedTest();
+  void StopSpeedTest();
+  // Its result as a line to keep ("" while none), and one kept given back (false: no window picture, or another card's,
+  // driver's or test version's: to be run again).
+  std::string SpeedTestText() const;
+  bool SetSpeedTest(const std::string& text);
 
   bool running() const { return sim_ != nullptr; }
   // A launch is loaded the original's way (its session states, WLD_Frame 0x88cae0): the launch call
@@ -644,10 +660,11 @@ class GameSession {
   // or here), then done in the sound system here. loopEntities_ / seekingAtBeat_: the sound system's running
   // sounds and the timeline's jump as they were when the beat began (the beats' thread does not ask the sound system).
   struct SoundAction {
-    enum Kind : uint8_t { Play, Loop, Move } kind = Play;
+    enum Kind : uint8_t { Play, Loop, Moves } kind = Play;
     uint32_t entity = 0;
     std::string bank, cue;
     float position[3] = {0, 0, 0};
+    std::vector<sound::SoundSystem::LoopMove> moves;  // (Moves: the beat's running sounds that follow their units, by rising entity)
   };
   void DecideBeatSounds(const Sim& sim, std::vector<SoundAction>* out);  // (the session's sim_, or the loading one's)
   void ApplyBeatSounds(const std::vector<SoundAction>& actions);
@@ -661,6 +678,7 @@ class GameSession {
   // A beat's syncs taken (TakeBeatSync, before the next beat may start) and given to the interface's scripts
   // (GiveBeatSync: in FinishBeat, before it; given after it had started, the scripts waited on the beat).
   std::vector<std::string> syncsToGive_;
+  std::vector<std::pair<uint32_t, uint32_t>> handOversTaken_;  // (TakeBeatSync's buffer: ReadyUnitViews::handOvers)
   void TakeBeatSync();
   void GiveBeatSync();
   void NoteBeat();  // a beat has run: the picture hears of it, then the sounds and shakes
@@ -752,8 +770,16 @@ class GameSession {
   void TakeFrozen(const std::vector<uint8_t>& rgba, int w, int h);
   void StartMomentScan(const ReplayHeader& header, const std::string& file, const std::vector<std::string>& uids);
   void StopMomentScan();
+  void HoldScans();  // (each frame: whether the scans give way to the game)
+  // The moments of the game this session plays itself, seen as it goes (the engine's MomentsObserver, sim/moments.h): a
+  // played game needs no scan for its score screen nor when its replay is opened, and a replay whose moments were kept
+  // (user/replay_moments.h) is checked against them. None for a game loaded from a save: it begins in the middle.
+  struct PlayedMoments;
+  std::unique_ptr<PlayedMoments> played_;
+  void ObservePlayed(const Sim& sim);  // (after each beat, on the thread that ran it, before its hits are taken)
+  void CheckKeptMoments();
   // (the scan of a replay file on its own thread, for the timeline and for GameMoments; `ticks`: its length so far)
-  std::unique_ptr<Timeline> NewScan(const std::string& file, const std::vector<std::string>& uids, uint32_t ticks, int limit,
+  std::unique_ptr<Timeline> NewScan(const std::string& file, const std::string& digest, const std::vector<std::string>& uids, uint32_t ticks, int limit,
                                     const char* what);
   std::unique_ptr<Timeline> postgame_;  // (GameMoments' for a game played; its scan read the file at this tick)
   struct WatchMoment {  // (AskWatchMoment's: the replay to open, the beat and the bookmark's name)
