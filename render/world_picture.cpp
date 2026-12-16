@@ -2573,6 +2573,15 @@ const std::vector<uint32_t>& WorldPicture::DrawMinimap(int width, int height, bo
     c.pitch = 3.14159265f / 2;
     c.fovY = 0.05f;
     c.distance = (z1 - z0) * 0.5f / std::tan(c.fovY * 0.5f);
+    // [minimapframe] A frame LifeBarAnchors began for the next Draw is ended unseen here (as TakePhoto ends it; that Draw prepares
+    // its own). The main view begins one while the interface is drawn whenever a unit has a selection set (the sets are written
+    // under the life bars, ui_RenderSelectionSetNames), and the main view is drawn before the minimap: the device would be in that
+    // frame here, the photo window refused, and the frame begun for the minimap made to wait for the first one's fence, which
+    // nothing signals (on the Vulkan device: for ever)
+    if (m.prepared) {
+      m.device->EndFrame(nullptr, false);
+      m.prepared = false;
+    }
     // [spikes] drawn into the device's picture of its own at the minimap's size (SetPhotoWindow), not into the window
     // resized to it: the window was resized twice for every redraw (to the minimap's size and back for the next frame),
     // each time waiting for the card and making the swap chain's buffers anew. Where the device cannot, as before.
