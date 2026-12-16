@@ -7,7 +7,8 @@
 -- Not kept: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the load); what
 -- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the
 -- objectives' and the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
--- save, which of the panels under it were collapsed (the game keeps no such state then either).
+-- save, which of the panels under it were collapsed (the game keeps no such state then either) and the minimap's
+-- state, which cannot be read then: the preference stratview holds it, and a load makes the minimap by it.
 --
 -- The restore is one step, taken after the interface's opening animations (gamemain.lua's InitialAnimations, ending in
 -- HideGameUI('off')): while the interface is hidden a new selection builds no orders and no construction panel
@@ -105,7 +106,9 @@ function Collect(state)
         hidden.objectives = shut(objectives.controls and objectives.controls.bg)
         screen.hidden = next(hidden) and hidden or nil
     end)
-    screen.minimap = taken('the minimap', function() return of('minimap').GetMinimapState() end)
+    -- (not under a hidden interface: its window is taken in then, and GetMinimapState gives false whatever the player
+    -- chose; put back as false, it switched the minimap off after the load. The preference stratview holds its state)
+    if not screen.uiHidden then screen.minimap = taken('the minimap', function() return of('minimap').GetMinimapState() end) end
     taken('the split map', function() screen.split = of('borders').mapSplitState or nil end)
     taken('the reclaim labels', function() screen.reclaim = import(Game .. 'worldview.lua').viewLeft.ShowingReclaim or nil end)
     screen.speed = taken("the game's speed", GetGameSpeed)

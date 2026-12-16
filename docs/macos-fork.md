@@ -148,21 +148,41 @@ reclaim labels; the interface hidden; the game's speed; and the chat window with
 What does not come back: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the
 load); what belongs to the pointer (the unit card under it, the ghost of a building being placed); the objectives' and the
 transmissions' logs; and, with the interface hidden at the save, which of the panels under it were collapsed (the game
-keeps no such state then either).
+keeps no such state then either). The minimap is not put into such a save either: under a hidden interface its window is
+taken in and its state reads as off whatever the player chose; the preference `stratview` holds it, and the loaded game
+makes the minimap by it.
 
 All of it is put back at the end of the interface's opening animations, in the first `HideGameUI('off')` after the load: while
 the interface is hidden a new selection builds no orders and no construction panel, and those animations show every panel.
 `/noscreen 1` after `--` makes a save without the screen; a save that has none is loaded with nothing put back.
 
-Checked on 17 December 2026 in the game's window, by a script that reads seventeen values of the screen before the save
-and after the load and compares them: over a running game and from the main menu, with the interface shown and with it
-hidden, none different. Not checked: several kinds of units selected with a factory among them (the check's game had a
-commander alone), so the build view's tabs (T1 to T4, the templates) and the scroll were put back only as they already
-were; and the objectives panel, which that game has none of.
+The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
+game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the idle
+list), reads it as eighteen values, keeps them in the preferences and quick-saves; `load` loads that save from the main menu
+and compares every value with the one before the save; `hidden` saves with the minimap on and the interface hidden, shows
+the interface again, loads that save over the running game and, the interface shown once more, compares the values that a
+save made so keeps (eleven; the panels under a hidden interface are not kept). The minimap is read only with the interface
+shown: put into a save made under a hidden interface, it came back as off and switched the minimap off after the load,
+into the profile too (found by a review of 17 December 2026: `hidden` failed on that line before the mend and passes
+after). The game's speed is among the values only where the session's is adjustable (`GameSpeed = "adjustable"` in the
+session file). `moho64ui` needs the variable above in each of these, which are run on a copy of the preferences (`--prefs`;
+the language `EN`); on 17 December 2026, without a window, each ended `TEST done: 0 failed`:
+
+    moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
+             --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
+    moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/saved_screen.lua \
+             --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-load.log -- /savecase load
+    moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 8 \
+             --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-hidden.log -- /savecase hidden
+
+The same day, before the check was in the tree and before the minimap's mend, the screen was compared in the game's window
+by a script outside the repository, over a running game and from the main menu: none different. Not checked: several kinds
+of units selected with a factory among them (the check's game has a commander alone), so the build view's tabs (T1 to T4,
+the templates) and the scroll were put back only as they already were; and the objectives panel, which that game has none of.
 
 ### The minimap's frame
 
-`render/world_picture.cpp`, lines added in `DrawMinimap`: ten lines of this fork in the parent's file. With any unit in a
+`render/world_picture.cpp`, lines added in `DrawMinimap`: nine lines of this fork in the parent's file. With any unit in a
 control group, the main view asks the picture for the life bars' anchors while the interface is drawn (it writes the unit's
 sets under its bars), which begins the frame the host's drawing was to draw; the minimap's own frame, wanted in the same
 pass whenever its ground is drawn anew, found the device in that frame and began a second one. On the Vulkan device that
