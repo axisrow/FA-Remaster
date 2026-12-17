@@ -203,7 +203,8 @@ peace coming 200 ticks after the last notice as before; the peace saved, the pea
 Where no track played at the save nothing is asked. And where the cue holds the saved wave nowhere, the engine plays the
 cue as any play does, its own pick from its start: a save made in the three seconds before the peace's cue keeps a battle's
 track (the game's `PlayMusic` leaves it sounding until then, and `BattleStart` is 0 already), which the peace's cue does not
-hold; a mod's sounds may be saved with and loaded without. Until a review of 18 December 2026 such a play was silent.
+hold (`Battle` holds `Music#0`, `#2`, `#5` and `#8`, `Base_Building` `#1`, `#3`, `#6`, `#7` and `#9`, as each was asked of
+the engine for every wave of the bank); a mod's sounds may be saved with and loaded without.
 For that the engine has lines of this fork added to the parent's files, marked `[soundwave]`, none taken away. A sound's
 table may carry "Wave" (a wave bank's name, `#` and the wave's number, as `moho64ui_SoundInfo` names it) and "At"
 (seconds): `PlaySound` reads them (`ui/user/sound_bindings.cpp`) and asks `SoundSystem::PlayWave`, which has the pick of the
@@ -263,8 +264,9 @@ game's time runs ahead of the real one after a load, so one look is more than te
 game's window on 17 December 2026, where the bound was 215), and `load` ends by asking the engine for one wave of a cue at
 one place and reading it back (`Music#5` at 37.5 s, 191.3 s long: without a window nothing is mixed, so the place stays
 where it was asked), then for a wave the cue does not hold (`Music#1`, one of the peace's: the battle's cue plays its own
-pick, another wave, from its start) and for a place that is not a finite number (`Music#5` at 0); `hidden` saves in the
-peace's music, with the minimap on and the interface hidden, shows
+pick, another wave, from its start), for a place that is not a finite number (`Music#5` at 0), and, through the hook
+itself, for the first music of a loaded game (`RemasterRestoreMusic`, then `StartPeaceMusic`: `Music#1` at 37.5 s);
+`hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
 the interface again, loads that save over the running game and, the interface shown once more, compares the values
 that a save made so keeps (sixteen; the panels under a hidden interface are not kept). The
 minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and

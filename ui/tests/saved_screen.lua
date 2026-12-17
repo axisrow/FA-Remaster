@@ -15,7 +15,9 @@
 --            back the music is read at once, as saved (the battle's cue: the game's first frame used to start the
 --            peace's), then five notices come, as of a fight that goes on, and the reading below is not to call the music
 --            different; the values are read again, each compared with the one before the save, the camera among them; an
---            arrow key moves the view at once, and the peace music comes back 200 ticks after the battle's last notice
+--            arrow key moves the view at once, and the peace music comes back 200 ticks after the battle's last notice;
+--            the engine's lines are asked for a wave at a place (a wave the cue does not hold, a place that is not a
+--            finite number too), and the hook for the first music of a loaded game: a track at a place
 --   edge:    as load, with the pointer telling the interface that it lies at the screen's left edge from the load on
 --            (moho64ui_MouseMove: a full screen's way, without a window): under the loading picture the camera does not
 --            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved
@@ -428,6 +430,16 @@ if rawget(_G, 'moho64ui_loadedGame') then
             local endless = PlaySound(Sound({Bank = 'Music', Cue = 'Battle', Wave = 'Music#5', At = 1 / 0}))
             local endlessWave, endlessPlace = moho64ui_SoundOf(endless)
             check("a place that is not a finite number begins the wave at its start", tostring(endlessWave) .. ' at ' .. tostring(endlessPlace), 'Music#5 at 0')
+            -- (through the hook, as a loaded game's first music goes: the game's function asked for the saved track at the saved
+            -- place. The game's PlayMusic waits its three seconds first; in a window the place has gone on a little by the reading)
+            local saved = music.RemasterSavedMusic()
+            saved.track, saved.at = 'Music#1', 37.5
+            music.RemasterRestoreMusic(saved)
+            music.StartPeaceMusic()
+            WaitFor(function() return music.RemasterSavedMusic().track == 'Music#1' end, 900)
+            local first = music.RemasterSavedMusic()
+            check("the loaded game's first music is the saved track at the saved place",
+                  first.track == 'Music#1' and first.at >= 37.5 and first.at < 39 or tostring(first.track) .. ' at ' .. tostring(first.at), true)
         end
         Finish()
     end)
