@@ -118,10 +118,11 @@ if not rawget(_G, "SessionIsActive") or not SessionIsActive() then
             end
             GUI.loadButton:OnClick(GUI.loadButton)
             WaitFrames(10)
-            local dialog = upvalue(import('/lua/ui/dialogs/saveload.lua').OnNISBegin, 'dlg')
-            local picker = dialog and moho64ui_ControlAt(dialog.Left() + 46, dialog.Top() + 121)  -- (inside the dialog's file picker)
-            while picker and not picker.DoSelectBehavior do picker = picker:GetParent() end
-            check("the lobby's Load dialog is open, with its file picker", picker ~= nil, true)
+            local picker = false
+            GetFrame(0):ApplyFunction(function(control)  -- (as ui/tests/saved_game.lua finds it: no place of the dialog's is fixed)
+                if control.DoSelectBehavior and control.SetFilename then picker = control end
+            end)
+            check("the lobby's Load dialog is open, with its file picker", picker ~= false, true)
             if not picker then return Finish() end
             picker:SetFilename('ScreenLeft')
             WaitFrames(5)
@@ -199,7 +200,7 @@ local function Screen()
         return tostring(model.WindowVisible()) .. ' ' .. tostring(model.Pinned()) .. ' ' .. tostring(model.Recipient()) .. ' ' .. table.getn(model.History())
     end)
     read('music', function()  -- (the battle began at a tick or 0; the last battle notice's tick; the notices counted)
-        local m = import('/lua/UserMusic.lua').SavedMusic()
+        local m = import('/lua/UserMusic.lua').RemasterSavedMusic()
         return 'start ' .. m.start .. ' notice ' .. m.notify .. ' events ' .. m.events
     end)
     read('camera', CameraText)
@@ -373,10 +374,10 @@ if rawget(_G, 'moho64ui_loadedGame') then
         end
         if case == "load" then  -- (the battle's watch went on from the ticks the save has)
             local music = import('/lua/UserMusic.lua')
-            local notice = music.SavedMusic().notify
-            WaitFor(function() return music.SavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
+            local notice = music.RemasterSavedMusic().notify
+            WaitFor(function() return music.RemasterSavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
             local after = GameTick() - notice
-            check("the peace music comes back 200 ticks after the battle's last notice", music.SavedMusic().start == 0 and after >= 200 and after < 215 or 'at ' .. after, true)
+            check("the peace music comes back 200 ticks after the battle's last notice", music.RemasterSavedMusic().start == 0 and after >= 200 and after < 215 or 'at ' .. after, true)
         end
         Finish()
     end)

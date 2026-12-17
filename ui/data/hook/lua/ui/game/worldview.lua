@@ -3,9 +3,10 @@
 -- keys with the pointer, and hides the cursor) and unlocks it at its first frame (OnFirstUpdate), while the interface is
 -- still hidden for its opening animations under the loading picture: for those 3.5 seconds the view answered the pointer
 -- and the keys, unseen, and a pointer at the edge of a full screen slid the camera away.
--- ui/data/lua/savedscreen.lua asks for the hold as a loaded game's screen is restored (KeepLockedUntilShown) and ends it as
--- the interface is shown (UnlockInputNow). Nothing is unlocked that the game did not ask for: its unlocking asked
--- meanwhile is answered then, and a lock of its own in between withdraws what it asked. Any other game is as it was.
+-- ui/data/lua/savedscreen.lua asks for the hold as a loaded game's screen is restored (RemasterKeepLockedUntilShown) and
+-- ends it as the interface is shown (RemasterUnlockInputNow). Nothing is unlocked that the game did not ask for: its
+-- unlocking asked meanwhile is answered then, and a lock of its own in between withdraws what it asked. Any other game
+-- is as it was.
 local RemasterUnlockInput, RemasterLockInput = UnlockInput, LockInput
 local RemasterOpening, RemasterAsked = false, false
 
@@ -19,11 +20,11 @@ function LockInput()
     return RemasterLockInput()
 end
 
-function KeepLockedUntilShown()
+function RemasterKeepLockedUntilShown()
     RemasterOpening = true
 end
 
-function UnlockInputNow()
+function RemasterUnlockInputNow()
     RemasterOpening = false
     if not RemasterAsked then return end
     RemasterAsked = false

@@ -178,9 +178,10 @@ each where its cause is:
   makes the screen (`gamemain.lua`: `CreateUI`; `worldview.lua`'s `LockInput` stops every input, the keys with the pointer,
   and hides the cursor) and unlocks it at its first frame (`OnFirstUpdate`), 3.5 seconds before anything can be seen.
   `ui/data/hook/lua/ui/game/worldview.lua`, a hook of this fork, keeps that unlocking for a game whose screen is restored:
-  `savedscreen.lua` asks for it (`KeepLockedUntilShown`) and ends it as the interface is shown (`UnlockInputNow`), when what
-  the game asked for meanwhile is answered and nothing it did not ask for. So a pointer lying at an edge under the loading
-  picture, told of or not, moves nothing there; from the showing on the keys and the clicks work at once.
+  `savedscreen.lua` asks for it (`RemasterKeepLockedUntilShown`) and ends it as the interface is shown
+  (`RemasterUnlockInputNow`), when what the game asked for meanwhile is answered and nothing it did not ask for. So a
+  pointer lying at an edge under the loading picture, told of or not, moves nothing there; from the showing on the keys
+  and the clicks work at once.
 
 (For some hours that day the first mend did otherwise: the views stayed locked after the showing too, until the mouse
 moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both are gone.) A new
@@ -189,11 +190,11 @@ game is not touched: its camera starts over the map's middle as far out as it go
 **The music** is kept too. FAF's `UserMusic.lua` plays one cue in a battle and one in the peace, and keeps which in its
 own locals, which a load makes anew; the first frame of any game starts the peace (`gamemain.lua`: `OnFirstUpdate`), so a
 battle saved came back with the peace's cue. `ui/data/hook/lua/UserMusic.lua`, a hook of this fork, is read after the game's
-file and sees its locals. `SavedMusic` gives the tick the battle began (or 0), the tick of the battle's last notice and the
-notices counted; `RestoreMusic` takes them, first in the restore, before the game's first frame. The loaded game's first
-music plays what was saved: the battle's cue at once, its watch over the ticks the save has, the peace coming 200 ticks
-after the last notice as before; the peace saved, the peace, the notices counted as they were. Not kept: the place in a
-cue, and which cue of a list is next (one cue in each here).
+file and sees its locals. `RemasterSavedMusic` gives the tick the battle began (or 0), the tick of the battle's last notice
+and the notices counted; `RemasterRestoreMusic` takes them, first in the restore, before the game's first frame. The loaded
+game's first music plays what was saved: the battle's cue at once, its watch over the ticks the save has, the peace coming
+200 ticks after the last notice as before; the peace saved, the peace, the notices counted as they were. Not kept: the
+place in a cue, and which cue of a list is next (one cue in each here).
 
 **The screen read again.** 1.5 seconds after the screen is put back, `savedscreen.lua` reads it once more (`Collect` into
 a clean table) and compares every field with what the save kept, the music left out: its notices are counted as the game
@@ -252,7 +253,7 @@ screen's edge under the picture and leaving it as the interface was shown. The c
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 8 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-hidden.log -- /savecase hidden
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --size 1920x1080 --lua ui/tests/saved_screen.lua --lua-again \
-             --game-lua ui/tests/saved_screen.lua --frames 400000 --log screen-left.log -- /savecase left
+             --game-lua ui/tests/saved_screen.lua --frames 400000 --seed 9 --log screen-left.log -- /savecase left
 
 The same day, before the check was in the tree and before the minimap's mend, the screen was compared in the game's window
 by a script outside the repository, over a running game and from the main menu: none different. Not checked: several kinds

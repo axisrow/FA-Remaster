@@ -124,7 +124,7 @@ function Collect(state)
         local chat = { open = model.WindowVisible() or nil, pinned = model.Pinned() or nil, to = model.Recipient(), log = Plain(model.History(), {}, 0) }
         if chat.open or chat.pinned or (chat.log and next(chat.log)) then screen.chat = chat end
     end)
-    taken('the music', function() screen.music = import('/lua/UserMusic.lua').SavedMusic() end)
+    taken('the music', function() screen.music = import('/lua/UserMusic.lua').RemasterSavedMusic() end)
     state.screen = next(screen) and screen or nil
 end
 
@@ -218,9 +218,7 @@ end
 Checked, Differences = false, {}
 
 local function compare(was, now, path, out)
-    if type(was) ~= type(now) then
-        table.insert(out, path .. ': saved ' .. tostring(was) .. ', now ' .. tostring(now))
-    elseif type(was) == 'table' then
+    if type(was) == 'table' and type(now) == 'table' then
         local keys = {}
         for key in was do keys[key] = true end
         for key in now do keys[key] = true end
@@ -256,7 +254,7 @@ end
 function Restore(saved)
     if not saved then return end
     -- (the music first: the game's first frame starts the peace music, and is to find what was saved)
-    put('the music', function() import('/lua/UserMusic.lua').RestoreMusic(saved.music) end)
+    put('the music', function() import('/lua/UserMusic.lua').RemasterRestoreMusic(saved.music) end)
     local gamemain = import(Game .. 'gamemain.lua')
     if not gamemain.gameUIHidden then  -- (an opening that does not hide the interface: all at once)
         put("a loaded game's screen", function() PutBack(saved) end)
@@ -266,11 +264,11 @@ function Restore(saved)
     -- The opening runs: the interface is hidden for its animations under the loading picture. The view stays locked, as the
     -- game locked it, until the interface is shown (worldview.lua's hook), and the screen is put back then: the first frame
     -- at which the interface is no longer hidden.
-    put('the view, kept locked until the interface is shown', function() import(Game .. 'worldview.lua').KeepLockedUntilShown() end)
+    put('the view, kept locked until the interface is shown', function() import(Game .. 'worldview.lua').RemasterKeepLockedUntilShown() end)
     ForkThread(function()
         -- (the game's HideGameUI('off') sets its flag first and shows every panel in that call)
         while gamemain.gameUIHidden do WaitFrames(1) end
-        put('the view, let go as the interface is shown', function() import(Game .. 'worldview.lua').UnlockInputNow() end)
+        put('the view, let go as the interface is shown', function() import(Game .. 'worldview.lua').RemasterUnlockInputNow() end)
         put("a loaded game's screen", function() PutBack(saved) end)
         put('the screen read again', function() Check(saved) end)
     end)
