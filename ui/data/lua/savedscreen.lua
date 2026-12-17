@@ -211,8 +211,10 @@ local function PutBack(saved)
 end
 
 -- The screen read again 1.5 seconds after it is put back (Collect into a clean table) and compared with what the save
--- kept: every difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines:
--- none where all is as it was saved).
+-- kept, the music left out: its notices are counted as the game goes, so a battle saved reads another number a few
+-- seconds on though the music is as it was saved (read right after the restore by ui/tests/saved_screen.lua). Every
+-- difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines: none where
+-- all is as it was saved).
 Checked, Differences = false, {}
 
 local function compare(was, now, path, out)
@@ -231,13 +233,20 @@ local function compare(was, now, path, out)
     end
 end
 
+-- `screen` without the music (the top of this): the reading compares both sides so.
+local function withoutMusic(screen)
+    local out = {}
+    for key, value in screen or {} do if key ~= 'music' then out[key] = value end end
+    return out
+end
+
 local function Check(saved)
     ForkThread(function()
         WaitSeconds(1.5)
         local now = {}
         put('the screen read again', function() Collect(now) end)
         local out = {}
-        compare(saved, now.screen or {}, 'screen', out)
+        compare(withoutMusic(saved), withoutMusic(now.screen), 'screen', out)
         for _, line in out do WARN("moho64ui: a loaded game's screen, not as it was saved: " .. line) end
         Checked, Differences = true, out
     end)

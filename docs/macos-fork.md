@@ -196,7 +196,9 @@ after the last notice as before; the peace saved, the peace, the notices counted
 cue, and which cue of a list is next (one cue in each here).
 
 **The screen read again.** 1.5 seconds after the screen is put back, `savedscreen.lua` reads it once more (`Collect` into
-a clean table) and compares every field with what the save kept. Each difference is a line of the log, `moho64ui: a loaded
+a clean table) and compares every field with what the save kept, the music left out: its notices are counted as the game
+goes, so a save made in a battle and loaded into that battle reads another number seconds on, though the music is as it
+was saved (the check below reads it right after the restore). Each difference is a line of the log, `moho64ui: a loaded
 game's screen, not as it was saved: screen.chat.pinned: saved true, now nil`, so a player's own log says what did not come
 back. That the reading is not an empty one was seen once: with the chat's pin kept from being put back, that line was in
 the log and the check below failed on two of its lines.
@@ -215,15 +217,17 @@ game (a selection, a build order chosen, the build mode, the panels, the minimap
 list, the camera where the screen's edge moves it, the music of a battle), reads it as twenty values (the camera's place,
 zoom, heading and pitch among them), keeps them in the preferences and quick-saves; `load` loads that save from the main
 menu with the screen's edge set to move the view and the mouse never telling the interface where it is, as after a load
-it has not moved, and compares every value with the one before the save; `edge` loads it with the pointer telling the
-interface that it lies at the left edge under the loading picture, and leaving it as the interface is shown (a full
-screen's way, without a window: `moho64ui_EdgeScroll`, `moho64ui_MouseMove`). In each case that loads the view is asked to
-be locked until the interface is shown and let go then, and the camera's place (the focus, the zoom, the heading: a whole
-view reads the pitch of a split game's camera as another) not to move under the loading picture — without the game's lock
-kept, `edge` fails on both lines; then an arrow key is to move the view at once, and in `load` the peace music is to come
-back 200 ticks after the battle's last notice; `hidden` saves in the peace's music, with the minimap on
-and the interface hidden, shows the interface again, loads that save over the running game and, the interface shown once
-more, compares the values that a save made so keeps (thirteen; the panels under a hidden interface are not kept). The
+it has not moved; once the screen is put back the music is read at once, as saved, then five notices come, as of a fight
+that goes on, before the reading, which is not to call it different, and the values are compared with the ones before
+the save; `edge` loads it with the pointer telling the interface that it lies at the left edge under the loading
+picture, and leaving it as the interface is shown (a full screen's way, without a window: `moho64ui_EdgeScroll`,
+`moho64ui_MouseMove`). In each case that loads the view is asked to be locked until the interface is shown and let
+go then, and the camera's place (the focus, the zoom, the heading: a whole view reads the pitch of a split game's
+camera as another) not to move under the loading picture — without the game's lock kept, `edge` fails on both
+lines; then an arrow key is to move the view at once, and in `load` the peace music is to come back 200 ticks after
+the battle's last notice; `hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
+the interface again, loads that save over the running game and, the interface shown once more, compares the values
+that a save made so keeps (thirteen; the panels under a hidden interface are not kept). The
 minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and
 switched the minimap off after the load, into the profile too (found by a review of 17 December 2026: `hidden` failed on
 that line before the mend and passes after); `left` is the player's own way: a game launched from the skirmish lobby, the

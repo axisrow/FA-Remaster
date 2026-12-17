@@ -11,22 +11,24 @@
 --            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
 --            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner). Until
 --            the interface is shown the view is locked, as the game locked it, and let go then; once the screen is put
---            back the values are read again, each compared with the one before the save, the camera among them and the
---            music (the battle's cue: the game's first frame used to start the peace's); an arrow key moves the view at
---            once, and the peace music comes back 200 ticks after the battle's last notice
+--            back the music is read at once, as saved (the battle's cue: the game's first frame used to start the
+--            peace's), then five notices come, as of a fight that goes on, and the reading below is not to call the music
+--            different; the values are read again, each compared with the one before the save, the camera among them; an
+--            arrow key moves the view at once, and the peace music comes back 200 ticks after the battle's last notice
 --   edge:    as load, with the pointer telling the interface that it lies at the screen's left edge from the load on
 --            (moho64ui_MouseMove: a full screen's way, without a window): under the loading picture the camera does not
 --            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved
 --   hidden:  a live game (seed 8), in the peace's music: the minimap on, the screen read, the interface hidden,
---            quick-saved, the interface shown, that save loaded over the running game; once the screen is put back (the
---            interface hidden, as it was saved) the interface is shown again and the values kept under a hidden interface
---            compared. The minimap is
+--            quick-saved, the interface shown, that save loaded over the running game; the screen put back and read
+--            again, the interface is shown again and the values kept under a hidden interface compared. The minimap is
 --            among them, and read after the showing: under a hidden interface GetMinimapState gives false whatever the
 --            player chose, and a save made so once switched the minimap off after its load.
 --   left:    the player's own way (--stage setup --size 1920x1080 --lua ... --lua-again --game-lua ... --seed 9): a game
 --            launched from the skirmish lobby, at tick 250 the screen set up and saved as ScreenLeft, left for the menu
 --            (ExitGame); the lobby again from the main menu, its Load button, that save in the dialog's file picker:
 --            loaded, and compared as in load
+-- Every case that loads waits for savedscreen.lua to read the screen again (1.5 seconds after the restore, compared with
+-- the save) and asks for no difference, before anything of the screen is changed there.
 -- The game's speed is among the values where the session's is adjustable (GameSpeed = "adjustable"); else it stays.
 -- Every check logs "TEST ok ..." or "TEST FAIL ..."; the last line is "TEST done: <n> failed".
 local failed = 0
@@ -342,6 +344,14 @@ if rawget(_G, 'moho64ui_loadedGame') then
         check("the view is let go as the interface is shown", WaitFor(function() return not worldview.IsInputLocked() end, 60), true)
         -- nothing is selected in a loaded game before its screen is put back
         check("the screen is put back", WaitFor(function() return (GetSelectedUnits() or {})[1] ~= nil end, 3000), true)
+        if case == "load" then
+            -- the music as saved, read at once; then five notices, as of a fight that goes on, before the reading (1.5
+            -- seconds after the restore), which is not to call the music different: its notices are counted as the game goes
+            check("the music is back at once", Screen().music, was.music)
+            local music = import('/lua/UserMusic.lua')
+            for i = 1, 5 do music.NotifyBattle() end
+            was.music = Screen().music  -- (the notices since: the game's own, from here on)
+        end
         -- (savedscreen.lua reads the screen again 1.5 seconds after the restore and compares it with the save, field by
         -- field; that reading is awaited before anything of the screen is changed here)
         local screen = import('/moho64ui/lua/savedscreen.lua')
