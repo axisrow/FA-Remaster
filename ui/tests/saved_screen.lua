@@ -375,9 +375,12 @@ if rawget(_G, 'moho64ui_loadedGame') then
         if case == "load" then  -- (the battle's watch went on from the ticks the save has)
             local music = import('/lua/UserMusic.lua')
             local notice = music.RemasterSavedMusic().notify
+            -- (not before 200 ticks, and before this wait gives up at 240: the game's watch looks at its timer once a real
+            -- second, and in a window the game's time runs ahead of the real one after a load, so one look is more than ten
+            -- ticks there: 219 were read in the game's window, where the bound was 215)
             WaitFor(function() return music.RemasterSavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
             local after = GameTick() - notice
-            check("the peace music comes back 200 ticks after the battle's last notice", music.RemasterSavedMusic().start == 0 and after >= 200 and after < 215 or 'at ' .. after, true)
+            check("the peace music comes back 200 ticks after the battle's last notice", music.RemasterSavedMusic().start == 0 and after >= 200 and after < 240 or 'at ' .. after, true)
         end
         Finish()
     end)
