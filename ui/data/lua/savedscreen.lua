@@ -211,13 +211,50 @@ local function PutBack(saved)
     if saved.speed then put("the game's speed", function() if GetGameSpeed() ~= saved.speed then SetGameSpeed(saved.speed) end end) end
 end
 
+-- The screen read again 1.5 seconds after it is put back (Collect into a clean table) and compared with what the save
+-- kept: every difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines:
+-- none where all is as it was saved).
+Checked, Differences = false, {}
+
+local function compare(was, now, path, out)
+    if type(was) ~= type(now) then
+        table.insert(out, path .. ': saved ' .. tostring(was) .. ', now ' .. tostring(now))
+    elseif type(was) == 'table' then
+        local keys = {}
+        for key in was do keys[key] = true end
+        for key in now do keys[key] = true end
+        local names = {}
+        for key in keys do table.insert(names, key) end
+        table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
+        for _, key in names do compare(was[key], now[key], path .. '.' .. tostring(key), out) end
+    elseif was ~= now then
+        table.insert(out, path .. ': saved ' .. tostring(was) .. ', now ' .. tostring(now))
+    end
+end
+
+local function Check(saved)
+    ForkThread(function()
+        WaitSeconds(1.5)
+        local now = {}
+        put('the screen read again', function() Collect(now) end)
+        local out = {}
+        compare(saved, now.screen or {}, 'screen', out)
+        for _, line in out do WARN("moho64ui: a loaded game's screen, not as it was saved: " .. line) end
+        Checked, Differences = true, out
+    end)
+end
+
 -- saved: what Collect put into the save's `state.screen`; nothing for a save that has none.
 function Restore(saved)
     if not saved then return end
     -- (the music first: the game's first frame starts the peace music, and is to find what was saved)
     put('the music', function() import('/lua/UserMusic.lua').RestoreMusic(saved.music) end)
     local gamemain = import(Game .. 'gamemain.lua')
-    if not gamemain.gameUIHidden then return put("a loaded game's screen", function() PutBack(saved) end) end
+    if not gamemain.gameUIHidden then  -- (an opening that does not hide the interface: all at once)
+        put("a loaded game's screen", function() PutBack(saved) end)
+        put('the screen read again', function() Check(saved) end)
+        return
+    end
     local hide, waiting = gamemain.HideGameUI, true  -- (`waiting`: the interface is not shown yet)
     local function shown()
         if not waiting then return end
@@ -225,6 +262,7 @@ function Restore(saved)
         gamemain.HideGameUI = hide
         put('the camera', function() import('/moho64ui/lua/savedgame.lua').RestoreCamera() end)
         put("a loaded game's screen", function() PutBack(saved) end)
+        put('the screen read again', function() Check(saved) end)
     end
     gamemain.HideGameUI = function(state)
         local ok, why = pcall(hide, state)  -- (the screen is put back even where the game's own call fails)
