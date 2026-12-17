@@ -106,6 +106,10 @@ class Mixer {
   void FadeOutSound(int sound, float ms);  // every voice of a sound (its first voice's number, as CountOf gives it)
   void StopAll();
   bool Alive(int voice);
+  // [soundwave] (this fork) A voice that has not begun to sound begins `seconds` into its wave (a loaded game's music
+  // goes on where it was saved). Where a voice is in its wave, and how long that wave is (false: no such voice).
+  void Seek(int voice, float seconds);
+  bool Where(int voice, float* seconds, float* length);
   // Whether a voice's wave may be read now (WaveData::Ready); true for a voice that is no more.
   bool Ready(int voice);
   // A voice's place among the listener's ears: a factor for the left and one for the right, on
