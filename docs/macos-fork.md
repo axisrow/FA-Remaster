@@ -226,7 +226,9 @@ picture, and leaving it as the interface is shown (a full screen's way, without 
 go then, and the camera's place (the focus, the zoom, the heading: a whole view reads the pitch of a split game's
 camera as another) not to move under the loading picture — without the game's lock kept, `edge` fails on both
 lines; then an arrow key is to move the view at once, and in `load` the peace music is to come back 200 ticks after
-the battle's last notice; `hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
+the battle's last notice and before 240 (the game's watch looks at its timer once a real second, and in a window the
+game's time runs ahead of the real one after a load, so one look is more than ten ticks there: 219 were read in the
+game's window on 17 December 2026, where the bound was 215); `hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
 the interface again, loads that save over the running game and, the interface shown once more, compares the values
 that a save made so keeps (thirteen; the panels under a hidden interface are not kept). The
 minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and
