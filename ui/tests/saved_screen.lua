@@ -5,14 +5,30 @@
 -- follows. The case after "--" (/savecase):
 --   save:    a live game (--stage setup --session <a game's configuration> --seed 7): at tick 250 the screen set up (a
 --            selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the
---            idle list), read as named values, which are kept in the preferences; quick-saved
---   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded; once the screen is put back
---            the values are read again, each compared with the one before the save
---   hidden:  a live game (seed 8): the minimap on, the screen read, the interface hidden, quick-saved, the interface
---            shown, that save loaded over the running game; once the screen is put back (the interface hidden, as it was
---            saved) the interface is shown again and the values kept under a hidden interface compared. The minimap is
+--            idle list, the camera where the screen's edge moves it, the music of a battle), read as named values, which
+--            are kept in the preferences; quick-saved
+--   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
+--            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
+--            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner). Until
+--            the interface is shown the view is locked, as the game locked it, and let go then; once the screen is put
+--            back the music is read at once, as saved (the battle's cue: the game's first frame used to start the
+--            peace's), then five notices come, as of a fight that goes on, and the reading below is not to call the music
+--            different; the values are read again, each compared with the one before the save, the camera among them; an
+--            arrow key moves the view at once, and the peace music comes back 200 ticks after the battle's last notice
+--   edge:    as load, with the pointer telling the interface that it lies at the screen's left edge from the load on
+--            (moho64ui_MouseMove: a full screen's way, without a window): under the loading picture the camera does not
+--            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved
+--   hidden:  a live game (seed 8), in the peace's music: the minimap on, the screen read, the interface hidden,
+--            quick-saved, the interface shown, that save loaded over the running game; the screen put back and read
+--            again, the interface is shown again and the values kept under a hidden interface compared. The minimap is
 --            among them, and read after the showing: under a hidden interface GetMinimapState gives false whatever the
 --            player chose, and a save made so once switched the minimap off after its load.
+--   left:    the player's own way (--stage setup --size 1920x1080 --lua ... --lua-again --game-lua ... --seed 9): a game
+--            launched from the skirmish lobby, at tick 250 the screen set up and saved as ScreenLeft, left for the menu
+--            (ExitGame); the lobby again from the main menu, its Load button, that save in the dialog's file picker:
+--            loaded, and compared as in load
+-- Every case that loads waits for savedscreen.lua to read the screen again (1.5 seconds after the restore, compared with
+-- the save) and asks for no difference, before anything of the screen is changed there.
 -- The game's speed is among the values where the session's is adjustable (GameSpeed = "adjustable"); else it stays.
 -- Every check logs "TEST ok ..." or "TEST FAIL ..."; the last line is "TEST done: <n> failed".
 local failed = 0
@@ -51,12 +67,68 @@ end
 if not rawget(_G, "SessionIsActive") or not SessionIsActive() then
     ForkThread(function()
         WaitSeconds(0.5)
-        if case == "load" then
+        if case == "load" or case == "edge" then
             local ok, code, text = LoadSavedGame(File("ScreenTest"))
             check("the save loads", ok and true or tostring(code) .. " " .. tostring(text), true)
             if not ok then return Finish() end
             WaitSeconds(90)
             LOG("TEST FAIL the main menu was not left for the loaded game")
+        elseif case == "left" then
+            -- (the lobby as ui/tests/lobby_secondvisit.lua drives it: made here at the first visit, and from the main menu's
+            -- Skirmish button after the game; then its Load button, the save chosen in the dialog's file picker)
+            local function upvalue(fn, name)
+                if type(fn) ~= 'function' then return nil end
+                for i = 1, 200 do
+                    local n, v = debug.getupvalue(fn, i)
+                    if not n then break end
+                    if n == name then return v end
+                end
+            end
+            local lobby, launched = import('/lua/ui/lobby/lobby.lua'), GetFrontEndData('saved_screen_left')
+            if not launched then
+                lobby.CreateLobby('None', 0, 'Tester', nil, nil, GetFrame(0), function() end)
+                lobby.HostGame("Tester's Skirmish", '/maps/SCMP_009/SCMP_009_scenario.lua', true)
+            else
+                local menu
+                for i = 1, 600 do
+                    menu = import('/lua/ui/menus/main.lua')
+                    if menu.ButtonSkirmish then break end
+                    WaitFrames(1)
+                end
+                WaitFrames(60)
+                menu.ButtonSkirmish()
+            end
+            local GUI
+            for i = 1, 600 do
+                GUI = upvalue(lobby.SetRuleTitleText, 'GUI')
+                if type(GUI) == 'table' and GUI.uiCreated then
+                    WaitFrames(30)
+                    break
+                end
+                GUI = nil
+                WaitFrames(1)
+            end
+            check("the lobby is up", GUI ~= nil, true)
+            if not GUI then return Finish() end
+            if not launched then
+                GUI.launchGameButton:OnClick(GUI.launchGameButton)
+                WaitSeconds(90)
+                LOG("TEST FAIL the lobby's launch did not start the game")
+                return Finish()
+            end
+            GUI.loadButton:OnClick(GUI.loadButton)
+            WaitFrames(10)
+            local picker = false
+            GetFrame(0):ApplyFunction(function(control)  -- (as ui/tests/saved_game.lua finds it: no place of the dialog's is fixed)
+                if control.DoSelectBehavior and control.SetFilename then picker = control end
+            end)
+            check("the lobby's Load dialog is open, with its file picker", picker ~= false, true)
+            if not picker then return Finish() end
+            picker:SetFilename('ScreenLeft')
+            WaitFrames(5)
+            picker:DoSelectBehavior()
+            WaitSeconds(90)
+            LOG("TEST FAIL the lobby was not left for the loaded game")
         end
         Finish()
     end)
@@ -65,10 +137,14 @@ end
 
 -- The screen as named values, each a line of text. Read with the interface shown: under a hidden interface every panel
 -- is taken in, the minimap's window among them.
+local function CameraText()
+    local s = GetCamera('WorldCamera'):SaveSettings()
+    return string.format('%.1f %.1f %.1f %.2f %.4f %.4f', s.Focus.x, s.Focus.y, s.Focus.z, s.Zoom, s.Heading, s.Pitch)
+end
 local order = { 'selected', 'command', 'buildMode', 'construction', 'scoreHidden', 'mfdHidden', 'menuBarHidden', 'groupsHidden',
-                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat' }
+                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
 -- What a save made with the interface hidden keeps too (the panels under it are not kept then: docs/macos-fork.md)
-local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat' }
+local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
 local function Screen()
     local s = {}
     local function read(name, fn)
@@ -123,6 +199,11 @@ local function Screen()
         local model = import(Game .. 'chat/ChatModel.lua').GetSingleton()
         return tostring(model.WindowVisible()) .. ' ' .. tostring(model.Pinned()) .. ' ' .. tostring(model.Recipient()) .. ' ' .. table.getn(model.History())
     end)
+    read('music', function()  -- (the battle began at a tick or 0; the last battle notice's tick; the notices counted)
+        local m = import('/lua/UserMusic.lua').RemasterSavedMusic()
+        return 'start ' .. m.start .. ' notice ' .. m.notify .. ' events ' .. m.events
+    end)
+    read('camera', CameraText)
     return s
 end
 local function Compare(what, got, want, names)
@@ -200,6 +281,15 @@ local function Prepare(minimapOn)
         local tab = construction.GetTabByID('RCH')
         if tab and not tab:IsChecked() then tab:SetCheck(true) end
     end)
+    -- in from the map's corner, where the screen's edge moves the camera (at the start's distance, over the middle, it
+    -- cannot)
+    set("the camera where the screen's edge moves it", function()
+        local camera = GetCamera('WorldCamera')
+        local s = camera:SaveSettings()
+        s.Zoom = 25
+        s.Focus = Vector(s.Focus.x - 120, s.Focus.y, s.Focus.z - 120)
+        camera:RestoreSettings(s)
+    end)
 end
 
 -- The game saved as `name`: the engine's answer once the file is written (InternalSaveGame calls done(worked, error) then;
@@ -211,24 +301,84 @@ local function Save(name)
     return said
 end
 
-local key, keyHidden = "moho64ui_test_saved_screen", "moho64ui_test_saved_screen_hidden"
+-- The music of a battle: more notices in one bout than the game's threshold (UserMusic.lua: NotifyBattle).
+local function BattleMusic()
+    local ok, why = pcall(function()
+        local music = import('/lua/UserMusic.lua')
+        for i = 1, 21 do music.NotifyBattle() end
+    end)
+    check("the screen set up, the music of a battle", ok and true or tostring(why), true)
+end
+
+local key, keyHidden, keyLeft = "moho64ui_test_saved_screen", "moho64ui_test_saved_screen_hidden", "moho64ui_test_saved_screen_left"
 
 if rawget(_G, 'moho64ui_loadedGame') then
     ForkThread(function()
-        local gamemain = of('gamemain')
+        local gamemain, worldview = of('gamemain'), of('worldview')
+        local edgeCase = case == "edge"
+        local edgeOn = case == "load" or edgeCase  -- (a full screen's edge set to move the view, as a live window sets it)
+        if edgeOn then
+            ConExecute("ui_ScreenEdgeScrollView 1")
+            moho64ui_EdgeScroll(true)
+        end
+        if edgeCase then moho64ui_MouseMove(0, 500) end  -- (the pointer lies at the screen's left edge from now on)
         local hiddenCase = case == "hidden"
-        local was = GetPreference(hiddenCase and keyHidden or key) or {}
+        local was = GetPreference(hiddenCase and keyHidden or case == "left" and keyLeft or key) or {}
         check("the screen before the save is kept", was.selected ~= nil, true)
         if was.selected == nil then return Finish() end
+        -- Under the loading picture, until the interface is shown, the view is locked as the game locked it: the pointer at
+        -- the edge and the arrow keys move nothing there. (The screen put back selects the units in that same frame; in
+        -- hidden the interface is hidden again from then on.)
+        -- (the camera's place as the pointer and the keys would move it: the focus, the zoom, the heading. The pitch is
+        -- left out here: in a split game the view is whole until the screen is put back, and a whole view reads the
+        -- camera's pitch as another: 0.9228 for the 0.9457 saved)
+        local function Place(text) return string.gsub(text, ' %S+$', '') end
+        local moved, locked, savedPlace = false, true, Place(was.camera)
+        while gamemain.gameUIHidden and not (GetSelectedUnits() or {})[1] do
+            if Place(CameraText()) ~= savedPlace then moved = true end
+            locked = locked and worldview.IsInputLocked()
+            WaitFrames(1)
+        end
+        if edgeCase then moho64ui_MouseMove(600, 400) end  -- (the pointer leaves the edge as the interface is shown)
+        check("the view is locked until the interface is shown", locked, true)
+        check("the camera does not move under the loading picture", moved, false)
+        check("the view is let go as the interface is shown", WaitFor(function() return not worldview.IsInputLocked() end, 60), true)
         -- nothing is selected in a loaded game before its screen is put back
         check("the screen is put back", WaitFor(function() return (GetSelectedUnits() or {})[1] ~= nil end, 3000), true)
-        WaitSeconds(1.5)
+        if case == "load" then
+            -- the music as saved, read at once; then five notices, as of a fight that goes on, before the reading (1.5
+            -- seconds after the restore), which is not to call the music different: its notices are counted as the game goes
+            check("the music is back at once", Screen().music, was.music)
+            local music = import('/lua/UserMusic.lua')
+            for i = 1, 5 do music.NotifyBattle() end
+            was.music = Screen().music  -- (the notices since: the game's own, from here on)
+        end
+        -- (savedscreen.lua reads the screen again 1.5 seconds after the restore and compares it with the save, field by
+        -- field; that reading is awaited before anything of the screen is changed here)
+        local screen = import('/moho64ui/lua/savedscreen.lua')
+        check("the screen is read again after the load", WaitFor(function() return screen.Checked end, 6000), true)
+        check("the screen read again is as it was saved", table.concat(screen.Differences, ' | '), '')
         if hiddenCase then
             check("the interface is hidden as it was saved", gamemain.gameUIHidden, true)
             gamemain.HideGameUI('off')
             WaitSeconds(1)
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
+        if edgeOn then  -- (nothing waits for the mouse once the interface is shown: the keys work at once)
+            local before = CameraText()
+            ConExecute("ui_ArrowKeysScrollView 1")
+            moho64ui_Key(316, nil, "down")
+            local moved = WaitFor(function() return CameraText() ~= before end, 300)
+            moho64ui_Key(316, nil, "up")
+            check("an arrow key moves the view", moved, true)
+        end
+        if case == "load" then  -- (the battle's watch went on from the ticks the save has)
+            local music = import('/lua/UserMusic.lua')
+            local notice = music.RemasterSavedMusic().notify
+            WaitFor(function() return music.RemasterSavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
+            local after = GameTick() - notice
+            check("the peace music comes back 200 ticks after the battle's last notice", music.RemasterSavedMusic().start == 0 and after >= 200 and after < 215 or 'at ' .. after, true)
+        end
         Finish()
     end)
     return
@@ -240,7 +390,22 @@ ForkThread(function()
     Tick(250)
     WaitFor(function() return not gamemain.gameUIHidden end, 3000)  -- (the opening's end)
     local hiddenCase = case == "hidden"
-    Prepare(hiddenCase)
+    if case == "left" then  -- (the player's way: the screen set up and saved, then the game left for the menu)
+        Prepare(false)
+        BattleMusic()
+        WaitSeconds(1.5)
+        local before = Screen()
+        SetPreference(keyLeft, before)
+        local said = Save('ScreenLeft')
+        LOG("TEST note the save: " .. said)
+        check("the save is written", string.find(said, "^true") ~= nil, true)
+        SetFrontEndData('saved_screen_left', true)
+        WaitSeconds(0.5)
+        ExitGame()
+        return
+    end
+    Prepare(hiddenCase)  -- (hidden: saved in the peace's music)
+    if not hiddenCase then BattleMusic() end
     WaitSeconds(1.5)
     local before = Screen()
     for _, name in pairs(order) do LOG("TEST note before the save, " .. name .. ": " .. tostring(before[name])) end

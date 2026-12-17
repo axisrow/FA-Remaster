@@ -312,6 +312,7 @@ void UiManager::PostEngineDragger(lua_State* L, Control* control, int key) {
 
 void MouseMove(lua_State* L, UiManager& ui, UiEvent e) {
   ui.mouseX = e.x, ui.mouseY = e.y, ui.mouseHead = e.head;
+  ui.mouseReported = true;  // [mousereported]
   if (ui.engineDragger) {
     ui.engineDragger->DragMove(L, e);
     return;
@@ -344,6 +345,7 @@ static std::string PressedOn(Control* c) {
 void MouseButton(lua_State* L, UiManager& ui, UiEvent e, bool pressed, bool doubleClick) {
   e.keyCode = ButtonKeyCode(e);
   ui.mouseX = e.x, ui.mouseY = e.y, ui.mouseHead = e.head;
+  ui.mouseReported = true;  // [mousereported]
   if (!pressed && ui.draggerKey == e.keyCode && ui.engineDragger) {
     Control* c = ui.engineDragger;
     ui.engineDragger = nullptr;

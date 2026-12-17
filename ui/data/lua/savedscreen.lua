@@ -3,7 +3,8 @@
 -- current selection, as in the original", docs/ui-saveload.md). This file adds to its `state` by its Collect: the units
 -- selected, the command mode and the build mode, the construction panel's tabs and scroll, the panels as they were
 -- (collapsed or shown) and the idle list that was open, the map split, the reclaim labels, the interface hidden, the
--- game's speed, and the chat window with its log; and puts them back by its Restore.
+-- game's speed, the chat window with its log, and the music (the battle or the peace: hook/lua/UserMusic.lua); and puts
+-- them back by its Restore.
 -- Not kept: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the load); what
 -- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the
 -- objectives' and the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
@@ -16,10 +17,16 @@
 -- clears the selection), then the chat window (it may take the keyboard focus, which ends the build mode), the
 -- selection, and after it what a new selection rebuilds or ends: the command mode, the build mode, the panel's tabs;
 -- then each panel as it was, the minimap, the idle list, the interface hidden, the speed. The end of those animations
--- is the first 'off' given to HideGameUI after the restore: HideGameUI is the module's function, so a wrapper of this
--- file stands in its place until then, and the screen is put back whether that call ended well or not. Where the
--- interface is not hidden for its opening (a campaign's), all is put back at once. Every step is on its own: one that
--- fails says so in the log and the others go on.
+-- is the first frame at which the interface is no longer hidden (gamemain.lua's gameUIHidden): the game's HideGameUI('off')
+-- sets that first and shows every panel in the same call. Where the interface is not hidden for its opening (a
+-- campaign's), all is put back at once. Every step is on its own: one that fails says so in the log and the others go on.
+--
+-- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and nothing
+-- moves it until the interface is shown: the view stays locked, as the game locked it, until then (hook/lua/ui/game/worldview.lua),
+-- where the game unlocks it at its first frame, with the interface still hidden under the loading picture (a pointer at
+-- the edge of a full screen slid the camera away, some 400 units of the map, before anything was seen). From then on the
+-- keys and the clicks work at once. A pointer the interface was not told of yet (a mouse that has not moved since the
+-- load) moves nothing at any time: so the engine's own rule is, in maui/worldview.cpp (UiManager::mouseReported).
 
 local Game = '/lua/ui/game/'
 
@@ -117,6 +124,7 @@ function Collect(state)
         local chat = { open = model.WindowVisible() or nil, pinned = model.Pinned() or nil, to = model.Recipient(), log = Plain(model.History(), {}, 0) }
         if chat.open or chat.pinned or (chat.log and next(chat.log)) then screen.chat = chat end
     end)
+    taken('the music', function() screen.music = import('/lua/UserMusic.lua').RemasterSavedMusic() end)
     state.screen = next(screen) and screen or nil
 end
 
@@ -202,27 +210,66 @@ local function PutBack(saved)
     if saved.speed then put("the game's speed", function() if GetGameSpeed() ~= saved.speed then SetGameSpeed(saved.speed) end end) end
 end
 
+-- The screen read again 1.5 seconds after it is put back (Collect into a clean table) and compared with what the save
+-- kept, the music left out: its notices are counted as the game goes, so a battle saved reads another number a few
+-- seconds on though the music is as it was saved (read right after the restore by ui/tests/saved_screen.lua). Every
+-- difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines: none where
+-- all is as it was saved).
+Checked, Differences = false, {}
+
+local function compare(was, now, path, out)
+    if type(was) == 'table' and type(now) == 'table' then
+        local keys = {}
+        for key in was do keys[key] = true end
+        for key in now do keys[key] = true end
+        local names = {}
+        for key in keys do table.insert(names, key) end
+        table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
+        for _, key in names do compare(was[key], now[key], path .. '.' .. tostring(key), out) end
+    elseif was ~= now then
+        table.insert(out, path .. ': saved ' .. tostring(was) .. ', now ' .. tostring(now))
+    end
+end
+
+-- `screen` without the music (the top of this): the reading compares both sides so.
+local function withoutMusic(screen)
+    local out = {}
+    for key, value in screen or {} do if key ~= 'music' then out[key] = value end end
+    return out
+end
+
+local function Check(saved)
+    ForkThread(function()
+        WaitSeconds(1.5)
+        local now = {}
+        put('the screen read again', function() Collect(now) end)
+        local out = {}
+        compare(withoutMusic(saved), withoutMusic(now.screen), 'screen', out)
+        for _, line in out do WARN("moho64ui: a loaded game's screen, not as it was saved: " .. line) end
+        Checked, Differences = true, out
+    end)
+end
+
 -- saved: what Collect put into the save's `state.screen`; nothing for a save that has none.
 function Restore(saved)
     if not saved then return end
+    -- (the music first: the game's first frame starts the peace music, and is to find what was saved)
+    put('the music', function() import('/lua/UserMusic.lua').RemasterRestoreMusic(saved.music) end)
     local gamemain = import(Game .. 'gamemain.lua')
-    if not gamemain.gameUIHidden then return put("a loaded game's screen", function() PutBack(saved) end) end
-    local hide, waiting = gamemain.HideGameUI, true
-    gamemain.HideGameUI = function(state)
-        local ok, why = pcall(hide, state)  -- (the screen is put back even where the game's own call fails)
-        if not ok then WARN("moho64ui: a loaded game's screen, the interface's " .. (state == 'off' and 'showing' or 'hiding') .. ": " .. tostring(why)) end
-        if waiting and state == 'off' then
-            waiting = false
-            gamemain.HideGameUI = hide
-            put("a loaded game's screen", function() PutBack(saved) end)
-        end
+    if not gamemain.gameUIHidden then  -- (an opening that does not hide the interface: all at once)
+        put("a loaded game's screen", function() PutBack(saved) end)
+        put('the screen read again', function() Check(saved) end)
+        return
     end
-    ForkThread(function()  -- (should that 'off' never come: the same after a while)
-        WaitSeconds(15)
-        if waiting then
-            waiting = false
-            gamemain.HideGameUI = hide
-            put("a loaded game's screen", function() PutBack(saved) end)
-        end
+    -- The opening runs: the interface is hidden for its animations under the loading picture. The view stays locked, as the
+    -- game locked it, until the interface is shown (worldview.lua's hook), and the screen is put back then: the first frame
+    -- at which the interface is no longer hidden.
+    put('the view, kept locked until the interface is shown', function() import(Game .. 'worldview.lua').RemasterKeepLockedUntilShown() end)
+    ForkThread(function()
+        -- (the game's HideGameUI('off') sets its flag first and shows every panel in that call)
+        while gamemain.gameUIHidden do WaitFrames(1) end
+        put('the view, let go as the interface is shown', function() import(Game .. 'worldview.lua').RemasterUnlockInputNow() end)
+        put("a loaded game's screen", function() PutBack(saved) end)
+        put('the screen read again', function() Check(saved) end)
     end)
 end
