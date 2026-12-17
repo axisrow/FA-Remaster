@@ -5,8 +5,9 @@
 -- follows. The case after "--" (/savecase):
 --   save:    a live game (--stage setup --session <a game's configuration> --seed 7): at tick 250 the screen set up (a
 --            selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the
---            idle list, the camera where the screen's edge moves it, the music of a battle), read as named values, which
---            are kept in the preferences; quick-saved
+--            idle list, the camera where the screen's edge moves it, the right view's camera, a camera position of the
+--            game's own, a reason a recall cannot be asked for, the music of a battle), read as named values, which are
+--            kept in the preferences; quick-saved
 --   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
 --            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
 --            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner). Until
@@ -142,9 +143,11 @@ local function CameraText()
     return string.format('%.1f %.1f %.1f %.2f %.4f %.4f', s.Focus.x, s.Focus.y, s.Focus.z, s.Zoom, s.Heading, s.Pitch)
 end
 local order = { 'selected', 'command', 'buildMode', 'construction', 'scoreHidden', 'mfdHidden', 'menuBarHidden', 'groupsHidden',
-                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
+                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'camera2', 'cameraPositions', 'recall', 'reclaim', 'idle',
+                'speed', 'uiHidden', 'chat', 'music', 'camera' }
 -- What a save made with the interface hidden keeps too (the panels under it are not kept then: docs/macos-fork.md)
-local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
+local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'camera2', 'cameraPositions', 'recall', 'reclaim', 'idle',
+               'speed', 'uiHidden', 'chat', 'music', 'camera' }
 local function Screen()
     local s = {}
     local function read(name, fn)
@@ -184,6 +187,22 @@ local function Screen()
     read('objectivesHidden', function() return hidden(of('objectives2').controls and of('objectives2').controls.bg) end)
     read('minimap', function() return of('minimap').GetMinimapState() end)
     read('split', function() return of('borders').mapSplitState end)
+    read('camera2', function()  -- (the right view's camera in a split map; the pitch is left out, as in camera's place below)
+        local c = GetCamera('WorldCamera2')
+        if not c then return 'none' end
+        local s = c:SaveSettings()
+        return string.format('%.1f %.1f %.1f %.2f', s.Focus.x, s.Focus.y, s.Focus.z, s.Zoom)
+    end)
+    read('cameraPositions', function()  -- (the game's own camera positions, its keys 1 to 9)
+        local out = {}
+        for id, settings in import('/lua/usercamera.lua').StoredCameraSettings or {} do
+            local f = settings.Focus
+            table.insert(out, tostring(id) .. ': ' .. string.format('%.1f %.1f %.1f %.2f', f.x, f.y, f.z, settings.Zoom))
+        end
+        table.sort(out)
+        return table.concat(out, ' ; ')
+    end)
+    read('recall', function() return of('diplomacy').GetCannotRequestRecallReason() or 'none' end)
     read('reclaim', function() return import(Game .. 'worldview.lua').viewLeft.ShowingReclaim end)
     read('idle', function()
         local out = {}
@@ -199,9 +218,9 @@ local function Screen()
         local model = import(Game .. 'chat/ChatModel.lua').GetSingleton()
         return tostring(model.WindowVisible()) .. ' ' .. tostring(model.Pinned()) .. ' ' .. tostring(model.Recipient()) .. ' ' .. table.getn(model.History())
     end)
-    read('music', function()  -- (the battle began at a tick or 0; the last battle notice's tick; the notices counted)
+    read('music', function()  -- (the battle began at a tick or 0; the last battle notice's tick; the notices counted; the track playing)
         local m = import('/lua/UserMusic.lua').RemasterSavedMusic()
-        return 'start ' .. m.start .. ' notice ' .. m.notify .. ' events ' .. m.events
+        return 'start ' .. m.start .. ' notice ' .. m.notify .. ' events ' .. m.events .. ' track ' .. tostring(m.track)
     end)
     read('camera', CameraText)
     return s
@@ -233,6 +252,13 @@ local function Prepare(minimapOn)
     set('the split map', function() of('borders').SplitMapGroup(true, true) end)
     set('the reclaim labels', function() of('reclaim').ShowReclaim(true) end)
     WaitSeconds(0.5)
+    set("the right view's camera", function()
+        local camera = GetCamera('WorldCamera2')
+        local s = camera:SaveSettings()
+        s.Focus = Vector(760, 20, 760)
+        s.Zoom = 30
+        camera:RestoreSettings(s)
+    end)
     -- the player's units: the commander, an engineer and a factory where there are (a skirmish's start has the commander alone)
     set('the units found', function() UISelectionByCategory("ALLUNITS", false, false, false, false) end)
     WaitSeconds(0.3)
@@ -290,6 +316,9 @@ local function Prepare(minimapOn)
         s.Focus = Vector(s.Focus.x - 120, s.Focus.y, s.Focus.z - 120)
         camera:RestoreSettings(s)
     end)
+    -- the game's own camera position 1 keeps the camera where it was just put (the game's SaveCameraPosition)
+    set('a camera position kept by the game', function() import('/lua/usercamera.lua').SaveCameraPosition(1) end)
+    set("the recall's reason", function() of('diplomacy').SetCannotRequestRecallReason('gate') end)
 end
 
 -- The game saved as `name`: the engine's answer once the file is written (InternalSaveGame calls done(worked, error) then;
@@ -381,6 +410,13 @@ if rawget(_G, 'moho64ui_loadedGame') then
             WaitFor(function() return music.RemasterSavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
             local after = GameTick() - notice
             check("the peace music comes back 200 ticks after the battle's last notice", music.RemasterSavedMusic().start == 0 and after >= 200 and after < 240 or 'at ' .. after, true)
+            -- (the engine's own, which the music's return stands on: a sound asked for one wave of its cue at one place plays
+            -- that wave from there, and a playing sound tells its wave and its place. Without a window nothing is mixed, so
+            -- the place stays where it was asked)
+            local asked = PlaySound(Sound({Bank = 'Music', Cue = 'Battle', Wave = 'Music#5', At = 37.5}))
+            local wave, place, length = moho64ui_SoundOf(asked)
+            check("a sound asked for a wave at a place", tostring(wave) .. ' at ' .. tostring(place), 'Music#5 at 37.5')
+            check("and it tells how long that wave is", length and length > 191 and length < 192, true)
         end
         Finish()
     end)
