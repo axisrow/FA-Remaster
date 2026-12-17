@@ -464,8 +464,10 @@ int SoundSystem::PlayCue(const std::string& bankName, const std::string& cueName
   }
   // [soundwave] (this fork) A play asked for one wave (PlayWave): the cue is read as a copy of itself whose only weighted
   // sound is the first that has that wave in the wave bank named with it, so that the pick below is that sound, whatever
-  // the weights. A cue that has it nowhere is left with no weighted sound: none of its events has the wave then, and
-  // nothing is played (said once per cue, as below).
+  // the weights. A cue that has it nowhere is played as it stands, its own pick as at any start: nothing is asked of its
+  // events or of the voice's place then (a save made in the three seconds before the peace's cue, with a battle's track
+  // still sounding, asks the peace's cue for that track; so does a mod's sounds, saved with and loaded without).
+  bool asked = false;
   if (playWave_ >= 0) {
     const SoundBankInfo& info = found.bank->info;
     auto hasWave = [&](const SoundDef& sound) {
@@ -480,10 +482,10 @@ int SoundSystem::PlayCue(const std::string& bankName, const std::string& cueName
     playCue_.weights.assign(playCue_.sounds.size(), 0);
     for (size_t i = 0; i < playCue_.sounds.size(); ++i)
       if (hasWave(info.sounds[static_cast<size_t>(playCue_.sounds[i])])) {
-        playCue_.weights[i] = 1;
+        playCue_.weights[i] = 1, asked = true;
         break;
       }
-    found.cue = &playCue_;
+    if (asked) found.cue = &playCue_;
   }
   const Bank* bank = found.bank;
   const CueDef& cue = *found.cue;
@@ -559,7 +561,7 @@ int SoundSystem::PlayCue(const std::string& bankName, const std::string& cueName
     std::vector<int> weights;
     for (const WaveChoice& w : e.waves) weights.push_back(w.weight);
     // [soundwave] (this fork) the wave asked for, where this event has it; an event that has it not is not played then
-    if (playWave_ >= 0) {
+    if (asked) {
       weights.assign(e.waves.size(), 0);
       for (size_t i = 0; i < e.waves.size(); ++i)
         if (e.waves[i].wave == playWave_ && e.waves[i].bank >= 0 && e.waves[i].bank < static_cast<int>(bank->info.waveBanks.size()) &&
@@ -599,7 +601,7 @@ int SoundSystem::PlayCue(const std::string& bankName, const std::string& cueName
     if (position) mixer_.Place(voice, left, right);
     voices.push_back(voice);
     lastWave_ = waves->info.name + "#" + std::to_string(choice.wave);
-    if (playWave_ >= 0 && playAt_ > 0) mixer_.Seek(voice, playAt_);  // [soundwave] (this fork) where the play asked to begin
+    if (asked && playAt_ > 0) mixer_.Seek(voice, playAt_);  // [soundwave] (this fork) where the play asked to begin
   }
   if (voices.empty()) return complain("the cue's wave is not there");
   ++played_;
@@ -673,13 +675,15 @@ int SoundSystem::PlayCue(const std::string& bankName, const std::string& cueName
 
 // [soundwave] (this fork) A play asked for one wave of a cue, from a place in it: what a loaded game's music needs, which
 // the game's scripts keep (ui/data/hook/lua/UserMusic.lua). `wave`: the wave bank's name, '#' and the wave's number, as
-// lastWave() names a wave ("Music#7"). 0 where the cue has no such wave.
+// lastWave() names a wave ("Music#7"). Where the cue holds that wave nowhere (or `wave` is not so named) the cue is
+// played as Play plays it: its own pick, from its start.
 int SoundSystem::PlayWave(const std::string& bankName, const std::string& cueName, const std::string& wave, float at, bool prepareOnly) {
   const size_t sharp = wave.find('#');
-  if (sharp == std::string::npos) return 0;
-  playWaveBank_ = Lower(wave.substr(0, sharp));
-  playWave_ = std::atoi(wave.c_str() + sharp + 1);
-  playAt_ = at > 0 ? at : 0;
+  if (sharp != std::string::npos) {
+    playWaveBank_ = Lower(wave.substr(0, sharp));
+    playWave_ = std::atoi(wave.c_str() + sharp + 1);
+    playAt_ = at > 0 ? at : 0;
+  }
   const int handle = Play(bankName, cueName, prepareOnly);
   playWave_ = -1, playAt_ = 0;
   return handle;

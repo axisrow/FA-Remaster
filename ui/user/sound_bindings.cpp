@@ -216,14 +216,13 @@ int l_SoundInfo(lua_State* L) {
   return 1;
 }
 // [soundwave] (this fork) moho64ui_SoundOf(handle) -> wave, at, of: the wave a playing cue plays ("Music#7"), how far
-// into it it is and how long it is, in seconds; nothing once the cue is over or there is no such handle. With "Wave" and
-// "At" in a sound's table (PlaySound): a loaded game's music goes on where it was saved.
+// into it it is and how long it is, in seconds; nothing once the cue is over or for what is not a sound's handle. With
+// "Wave" and "At" in a sound's table (PlaySound): a loaded game's music goes on where it was saved.
 int l_SoundOf(lua_State* L) {
   sound::SoundSystem* s = System(L);
-  const int* handle = s && lua_isuserdata(L, 1) ? static_cast<const int*>(lua_touserdata(L, 1)) : nullptr;
   std::string wave;
   float at = 0, of = 0;
-  if (!handle || !s->Where(*handle, &wave, &at, &of)) return 0;
+  if (!s || !s->Where(ToHandle(L, 1), &wave, &at, &of)) return 0;
   lua_pushstring(L, wave.c_str());
   lua_pushnumber(L, at);
   lua_pushnumber(L, of);

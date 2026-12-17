@@ -200,13 +200,17 @@ a hook of this fork, is read after the game's file and sees its locals. `Remaste
 what was saved: the game's own function plays its cue, and for that one play "Wave" and "At" stand in the cue's table, so
 the engine plays the saved wave from the saved place. A battle saved, its watch goes on over the ticks the save has, the
 peace coming 200 ticks after the last notice as before; the peace saved, the peace, the notices counted as they were.
-Where no track played at the save nothing is asked: the cue's own pick, as at any start.
+Where no track played at the save nothing is asked. And where the cue holds the saved wave nowhere, the engine plays the
+cue as any play does, its own pick from its start: a save made in the three seconds before the peace's cue keeps a battle's
+track (the game's `PlayMusic` leaves it sounding until then, and `BattleStart` is 0 already), which the peace's cue does not
+hold; a mod's sounds may be saved with and loaded without. Until a review of 18 December 2026 such a play was silent.
 For that the engine has lines of this fork added to the parent's files, marked `[soundwave]`, none taken away. A sound's
 table may carry "Wave" (a wave bank's name, `#` and the wave's number, as `moho64ui_SoundInfo` names it) and "At"
 (seconds): `PlaySound` reads them (`ui/user/sound_bindings.cpp`) and asks `SoundSystem::PlayWave`, which has the pick of the
 cue's sound and of its event fall on that wave (`ui/sound/sound_system.cpp`); `moho64ui_SoundOf(handle)` gives a playing
-sound's wave, place and length; the mixer's `Seek` and `Where` are where a voice's place is set and read
-(`ui/sound/mixer.cpp`). Not kept: which cue of a list is next (one cue in each here).
+sound's wave, place and length, and nothing for what is not a sound's handle; the mixer's `Seek` and `Where` are where a
+voice's place is set and read (`ui/sound/mixer.cpp`), and a place that is not a finite number is not set: the wave begins
+at its start. Not kept: which cue of a list is next (one cue in each here).
 In the game's window, through the launcher, without sound, on the player's own settings: before the save the battle's track
 `Music#2` at 13.80 s; after the load from the main menu, read three frames on, `Music#2` at 13.80 s, and at 20.04 s six
 seconds later.
@@ -258,7 +262,9 @@ the battle's last notice and before 240 (the game's watch looks at its timer onc
 game's time runs ahead of the real one after a load, so one look is more than ten ticks there: 219 were read in the
 game's window on 17 December 2026, where the bound was 215), and `load` ends by asking the engine for one wave of a cue at
 one place and reading it back (`Music#5` at 37.5 s, 191.3 s long: without a window nothing is mixed, so the place stays
-where it was asked); `hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
+where it was asked), then for a wave the cue does not hold (`Music#1`, one of the peace's: the battle's cue plays its own
+pick, another wave, from its start) and for a place that is not a finite number (`Music#5` at 0); `hidden` saves in the
+peace's music, with the minimap on and the interface hidden, shows
 the interface again, loads that save over the running game and, the interface shown once more, compares the values
 that a save made so keeps (sixteen; the panels under a hidden interface are not kept). The
 minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and

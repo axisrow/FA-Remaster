@@ -417,6 +417,17 @@ if rawget(_G, 'moho64ui_loadedGame') then
             local wave, place, length = moho64ui_SoundOf(asked)
             check("a sound asked for a wave at a place", tostring(wave) .. ' at ' .. tostring(place), 'Music#5 at 37.5')
             check("and it tells how long that wave is", length and length > 191 and length < 192, true)
+            -- (a cue that holds the wave asked for nowhere is played as any play plays it, its own pick from its start: a
+            -- save made in the three seconds before the peace's cue keeps a battle's track, which the peace's cue does not hold)
+            local own = PlaySound(Sound({Bank = 'Music', Cue = 'Battle', Wave = 'Music#1', At = 37.5}))
+            local ownWave, ownPlace = moho64ui_SoundOf(own)
+            check("a cue without the wave asked for plays its own pick, from its start",
+                  own ~= nil and ownWave ~= nil and ownWave ~= 'Music#1' and ownPlace == 0 or tostring(own) .. ' ' .. tostring(ownWave) .. ' at ' .. tostring(ownPlace), true)
+            -- (a place that is not a finite number is not asked of the mixer: the wave from its start. This Lua has no
+            -- math.huge: 1 / 0 is that number)
+            local endless = PlaySound(Sound({Bank = 'Music', Cue = 'Battle', Wave = 'Music#5', At = 1 / 0}))
+            local endlessWave, endlessPlace = moho64ui_SoundOf(endless)
+            check("a place that is not a finite number begins the wave at its start", tostring(endlessWave) .. ' at ' .. tostring(endlessPlace), 'Music#5 at 0')
         end
         Finish()
     end)

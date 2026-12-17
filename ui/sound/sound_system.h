@@ -44,9 +44,9 @@ class SoundSystem {
   // waits for Start. The number stands for the cue's playing: Stop and Playing take it.
   int Play(const std::string& bank, const std::string& cue, bool prepareOnly = false);
   // [soundwave] (this fork) Play a cue's one wave, `wave` being the wave bank's name, '#' and the wave's number (as
-  // lastWave() names it), from `at` seconds into it (0: its start): 0 where the cue has no such wave. And Where a
-  // playing cue is (its wave, how far into it, how long it is): false once it is over. A loaded game's music goes on
-  // with the track it was saved in, where it was saved.
+  // lastWave() names it), from `at` seconds into it (0: its start); where the cue holds that wave nowhere, as Play
+  // plays it. And Where a playing cue is (its wave, how far into it, how long it is): false once it is over. A loaded
+  // game's music goes on with the track it was saved in, where it was saved.
   int PlayWave(const std::string& bank, const std::string& cue, const std::string& wave, float at, bool prepareOnly = false);
   bool Where(int handle, std::string* wave, float* at, float* of);
   // A voice that ducks the other sounds while it plays (PlayVoice with its second argument).

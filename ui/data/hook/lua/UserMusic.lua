@@ -9,8 +9,10 @@
 -- [soundwave] in the engine's sound files). A battle saved, its watch goes on over the ticks the save has, the peace
 -- coming 200 ticks after the battle's last notice as before; the peace saved, the peace, with the notices counted as
 -- they were.
--- Not kept: which cue of a list is next (one cue in each here). Nothing is asked where no track played at the save or
--- the engine does not know the one saved: then the cue's own pick, as at any start.
+-- Not kept: which cue of a list is next (one cue in each here). Nothing is asked where no track played at the save. And
+-- where the cue does not hold the track saved (the game's PlayMusic keeps a battle's track sounding for the three seconds
+-- before the peace's cue, so a save made then asks the peace's cue for a battle's track) or the engine does not know the
+-- one saved, the cue's own pick is played, as at any start.
 local RemasterStartPeaceMusic = StartPeaceMusic
 local RemasterKeptMusic = false  -- (what the save kept, until the loaded game's first music; nothing from then on)
 local RemasterTrack, RemasterAt  -- what that first music is asked for, while the game's function plays it
