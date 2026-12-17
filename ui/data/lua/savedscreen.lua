@@ -3,7 +3,8 @@
 -- current selection, as in the original", docs/ui-saveload.md). This file adds to its `state` by its Collect: the units
 -- selected, the command mode and the build mode, the construction panel's tabs and scroll, the panels as they were
 -- (collapsed or shown) and the idle list that was open, the map split, the reclaim labels, the interface hidden, the
--- game's speed, and the chat window with its log; and puts them back by its Restore.
+-- game's speed, the chat window with its log, and the music (the battle or the peace: hook/lua/UserMusic.lua); and puts
+-- them back by its Restore.
 -- Not kept: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the load); what
 -- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the
 -- objectives' and the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
@@ -124,6 +125,7 @@ function Collect(state)
         local chat = { open = model.WindowVisible() or nil, pinned = model.Pinned() or nil, to = model.Recipient(), log = Plain(model.History(), {}, 0) }
         if chat.open or chat.pinned or (chat.log and next(chat.log)) then screen.chat = chat end
     end)
+    taken('the music', function() screen.music = import('/lua/UserMusic.lua').SavedMusic() end)
     state.screen = next(screen) and screen or nil
 end
 
@@ -212,6 +214,8 @@ end
 -- saved: what Collect put into the save's `state.screen`; nothing for a save that has none.
 function Restore(saved)
     if not saved then return end
+    -- (the music first: the game's first frame starts the peace music, and is to find what was saved)
+    put('the music', function() import('/lua/UserMusic.lua').RestoreMusic(saved.music) end)
     local gamemain = import(Game .. 'gamemain.lua')
     if not gamemain.gameUIHidden then return put("a loaded game's screen", function() PutBack(saved) end) end
     local hide, waiting = gamemain.HideGameUI, true  -- (`waiting`: the interface is not shown yet)

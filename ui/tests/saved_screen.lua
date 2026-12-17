@@ -5,20 +5,23 @@
 -- follows. The case after "--" (/savecase):
 --   save:    a live game (--stage setup --session <a game's configuration> --seed 7): at tick 250 the screen set up (a
 --            selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the
---            idle list, the camera where the screen's edge moves it), read as named values, which are kept in the
---            preferences; quick-saved
+--            idle list, the camera where the screen's edge moves it, the music of a battle), read as named values, which
+--            are kept in the preferences; quick-saved
 --   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
 --            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
 --            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner, and
 --            slid the camera away under the loading picture); once the screen is put back the values are read again, each
---            compared with the one before the save, the camera among them; the view is not locked, and an arrow key moves
---            it at once
+--            compared with the one before the save, the camera among them (a pointer the interface was not told of moved
+--            it away under the loading picture) and the music among them (the battle's cue: the game's first frame used
+--            to start the peace's); the view is not locked, an arrow key moves it at once, and the peace music comes back
+--            200 ticks after the battle's last notice
 --   edge:    as load, with the pointer telling the interface it lies at the screen's left edge from the load on
 --            (moho64ui_MouseMove: a full screen's way, without a window): the edge moves the view under the loading
 --            picture; the pointer having left the edge, the camera is where it was saved as the interface is shown
---   hidden:  a live game (seed 8): the minimap on, the screen read, the interface hidden, quick-saved, the interface
---            shown, that save loaded over the running game; once the screen is put back (the interface hidden, as it was
---            saved) the interface is shown again and the values kept under a hidden interface compared. The minimap is
+--   hidden:  a live game (seed 8), in the peace's music: the minimap on, the screen read, the interface hidden,
+--            quick-saved, the interface shown, that save loaded over the running game; once the screen is put back (the
+--            interface hidden, as it was saved) the interface is shown again and the values kept under a hidden interface
+--            compared. The minimap is
 --            among them, and read after the showing: under a hidden interface GetMinimapState gives false whatever the
 --            player chose, and a save made so once switched the minimap off after its load.
 --   left:    the player's own way (--stage setup --size 1920x1080 --lua ... --lua-again --game-lua ... --seed 9): a game
@@ -137,9 +140,9 @@ local function CameraText()
     return string.format('%.1f %.1f %.1f %.2f %.4f %.4f', s.Focus.x, s.Focus.y, s.Focus.z, s.Zoom, s.Heading, s.Pitch)
 end
 local order = { 'selected', 'command', 'buildMode', 'construction', 'scoreHidden', 'mfdHidden', 'menuBarHidden', 'groupsHidden',
-                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'camera' }
+                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
 -- What a save made with the interface hidden keeps too (the panels under it are not kept then: docs/macos-fork.md)
-local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'camera' }
+local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'music', 'camera' }
 local function Screen()
     local s = {}
     local function read(name, fn)
@@ -193,6 +196,10 @@ local function Screen()
     read('chat', function()
         local model = import(Game .. 'chat/ChatModel.lua').GetSingleton()
         return tostring(model.WindowVisible()) .. ' ' .. tostring(model.Pinned()) .. ' ' .. tostring(model.Recipient()) .. ' ' .. table.getn(model.History())
+    end)
+    read('music', function()  -- (the battle began at a tick or 0; the last battle notice's tick; the notices counted)
+        local m = import('/lua/UserMusic.lua').SavedMusic()
+        return 'start ' .. m.start .. ' notice ' .. m.notify .. ' events ' .. m.events
     end)
     read('camera', CameraText)
     return s
@@ -292,6 +299,15 @@ local function Save(name)
     return said
 end
 
+-- The music of a battle: more notices in one bout than the game's threshold (UserMusic.lua: NotifyBattle).
+local function BattleMusic()
+    local ok, why = pcall(function()
+        local music = import('/lua/UserMusic.lua')
+        for i = 1, 21 do music.NotifyBattle() end
+    end)
+    check("the screen set up, the music of a battle", ok and true or tostring(why), true)
+end
+
 local key, keyHidden, keyLeft = "moho64ui_test_saved_screen", "moho64ui_test_saved_screen_hidden", "moho64ui_test_saved_screen_left"
 
 if rawget(_G, 'moho64ui_loadedGame') then
@@ -330,6 +346,13 @@ if rawget(_G, 'moho64ui_loadedGame') then
             moho64ui_Key(316, nil, "up")
             check("an arrow key moves the view", moved, true)
         end
+        if case == "load" then  -- (the battle's watch went on from the ticks the save has)
+            local music = import('/lua/UserMusic.lua')
+            local notice = music.SavedMusic().notify
+            WaitFor(function() return music.SavedMusic().start == 0 or GameTick() > notice + 240 end, 400000)
+            local after = GameTick() - notice
+            check("the peace music comes back 200 ticks after the battle's last notice", music.SavedMusic().start == 0 and after >= 200 and after < 215 or 'at ' .. after, true)
+        end
         Finish()
     end)
     return
@@ -343,6 +366,7 @@ ForkThread(function()
     local hiddenCase = case == "hidden"
     if case == "left" then  -- (the player's way: the screen set up and saved, then the game left for the menu)
         Prepare(false)
+        BattleMusic()
         WaitSeconds(1.5)
         local before = Screen()
         SetPreference(keyLeft, before)
@@ -354,7 +378,8 @@ ForkThread(function()
         ExitGame()
         return
     end
-    Prepare(hiddenCase)
+    Prepare(hiddenCase)  -- (hidden: saved in the peace's music)
+    if not hiddenCase then BattleMusic() end
     WaitSeconds(1.5)
     local before = Screen()
     for _, name in pairs(order) do LOG("TEST note before the save, " .. name .. ": " .. tostring(before[name])) end
