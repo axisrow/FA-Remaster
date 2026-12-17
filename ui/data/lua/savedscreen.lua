@@ -2,9 +2,10 @@
 -- The engine's savedgame.lua keeps the camera and the control groups and leaves the rest ("Lost and not needed: the
 -- current selection, as in the original", docs/ui-saveload.md). This file adds to its `state` by its Collect: the units
 -- selected, the command mode and the build mode, the construction panel's tabs and scroll, the panels as they were
--- (collapsed or shown) and the idle list that was open, the map split, the reclaim labels, the interface hidden, the
--- game's speed, the chat window with its log, and the music (the battle or the peace: hook/lua/UserMusic.lua); and puts
--- them back by its Restore.
+-- (collapsed or shown) and the idle list that was open, the map split with the right view's camera, the game's own camera
+-- positions (its keys 1 to 9), the reason a recall cannot be asked for, the reclaim labels, the interface hidden, the
+-- game's speed, the chat window with its log, and the music (the battle or the peace, the track that played and the place
+-- in it: hook/lua/UserMusic.lua); and puts them back by its Restore.
 -- Not kept: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the load); what
 -- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the
 -- objectives' and the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
@@ -58,6 +59,15 @@ local function taken(what, fn)
         return nil
     end
     return value
+end
+
+-- A camera's settings as a save keeps them (their Focus is a vector, which no save keeps), and such a place as settings
+-- again for RestoreSettings.
+local function Place(settings)
+    return { x = settings.Focus.x, y = settings.Focus.y, z = settings.Focus.z, zoom = settings.Zoom, heading = settings.Heading, pitch = settings.Pitch }
+end
+local function Settings(place)
+    return { Focus = Vector(place.x, place.y, place.z), Zoom = place.zoom, Heading = place.heading, Pitch = place.pitch }
 end
 
 function Collect(state)
@@ -117,6 +127,22 @@ function Collect(state)
     -- chose; put back as false, it switched the minimap off after the load. The preference stratview holds its state)
     if not screen.uiHidden then screen.minimap = taken('the minimap', function() return of('minimap').GetMinimapState() end) end
     taken('the split map', function() screen.split = of('borders').mapSplitState or nil end)
+    -- (in a split map the right view has a camera of its own, WorldCamera2: the engine's savedgame.lua keeps the main view's)
+    taken("the right view's camera", function()
+        local camera = screen.split and GetCamera('WorldCamera2')
+        if camera then screen.camera2 = Place(camera:SaveSettings()) end
+    end)
+    -- (the game's own camera positions, its keys 1 to 9: /lua/usercamera.lua keeps them in its module, which a load makes anew)
+    taken("the camera's positions", function()
+        local kept = {}
+        for id, settings in import('/lua/usercamera.lua').StoredCameraSettings or {} do kept[tostring(id)] = Place(settings) end
+        screen.cameraPositions = next(kept) and kept or nil
+    end)
+    -- (why a recall cannot be asked for: the simulation tells the interface once, at the game's start, recall.lua)
+    taken("the recall's reason", function()
+        local reason = import(Game .. 'diplomacy.lua').GetCannotRequestRecallReason()
+        if reason then screen.recall = reason end
+    end)
     taken('the reclaim labels', function() screen.reclaim = import(Game .. 'worldview.lua').viewLeft.ShowingReclaim or nil end)
     screen.speed = taken("the game's speed", GetGameSpeed)
     taken('the chat', function()
@@ -138,6 +164,9 @@ end
 local function PutBack(saved)
     local function of(name) return import(Game .. name .. '.lua') end
     if saved.split and not of('borders').mapSplitState then put('the split map', function() of('borders').SplitMapGroup(true, true) end) end
+    if saved.camera2 and of('borders').mapSplitState then  -- (after the split, which makes the right view's camera anew)
+        put("the right view's camera", function() GetCamera('WorldCamera2'):RestoreSettings(Settings(saved.camera2)) end)
+    end
     if saved.reclaim then put('the reclaim labels', function() of('reclaim').ShowReclaim(true) end) end
     local chat = saved.chat
     if chat then
@@ -208,6 +237,13 @@ local function PutBack(saved)
     end
     if saved.uiHidden then put('the interface hidden', function() of('gamemain').HideGameUI('on') end) end
     if saved.speed then put("the game's speed", function() if GetGameSpeed() ~= saved.speed then SetGameSpeed(saved.speed) end end) end
+    if saved.cameraPositions then
+        put("the camera's positions", function()
+            local stored = import('/lua/usercamera.lua').StoredCameraSettings
+            for id, place in saved.cameraPositions do stored[tonumber(id)] = Settings(place) end
+        end)
+    end
+    if saved.recall then put("the recall's reason", function() import(Game .. 'diplomacy.lua').SetCannotRequestRecallReason(saved.recall) end) end
 end
 
 -- The screen read again 1.5 seconds after it is put back (Collect into a clean table) and compared with what the save
