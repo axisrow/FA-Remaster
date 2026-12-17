@@ -330,17 +330,17 @@ if rawget(_G, 'moho64ui_loadedGame') then
         end
         -- nothing is selected in a loaded game before its screen is put back
         check("the screen is put back", WaitFor(function() return (GetSelectedUnits() or {})[1] ~= nil end, 3000), true)
-        WaitSeconds(1.5)
+        -- (savedscreen.lua reads the screen again 1.5 seconds after the restore and compares it with the save, field by
+        -- field; that reading is awaited before anything of the screen is changed here)
+        local screen = import('/moho64ui/lua/savedscreen.lua')
+        check("the screen is read again after the load", WaitFor(function() return screen.Checked end, 6000), true)
+        check("the screen read again is as it was saved", table.concat(screen.Differences, ' | '), '')
         if hiddenCase then
             check("the interface is hidden as it was saved", gamemain.gameUIHidden, true)
             gamemain.HideGameUI('off')
             WaitSeconds(1)
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
-        -- (savedscreen.lua reads the screen again 1.5 seconds after the restore and compares it with the save, field by field)
-        local screen = import('/moho64ui/lua/savedscreen.lua')
-        check("the screen is read again after the load", WaitFor(function() return screen.Checked end, 6000), true)
-        check("the screen read again is as it was saved", table.concat(screen.Differences, ' | '), '')
         if edgeOn then  -- (nothing waits for the mouse: the keys work from the first frame on)
             check("the view is not locked", worldview.IsInputLocked(), false)
             local before = CameraText()

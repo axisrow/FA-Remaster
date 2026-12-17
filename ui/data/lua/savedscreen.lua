@@ -17,10 +17,9 @@
 -- clears the selection), then the chat window (it may take the keyboard focus, which ends the build mode), the
 -- selection, and after it what a new selection rebuilds or ends: the command mode, the build mode, the panel's tabs;
 -- then each panel as it was, the minimap, the idle list, the interface hidden, the speed. The end of those animations
--- is the first 'off' given to HideGameUI after the restore: HideGameUI is the module's function, so a wrapper of this
--- file stands in its place until then, and the screen is put back whether that call ended well or not. Where the
--- interface is not hidden for its opening (a campaign's), all is put back at once. Every step is on its own: one that
--- fails says so in the log and the others go on.
+-- is the first frame at which the interface is no longer hidden (gamemain.lua's gameUIHidden): the game's HideGameUI('off')
+-- sets that first and shows every panel in the same call. Where the interface is not hidden for its opening (a
+-- campaign's), all is put back at once. Every step is on its own: one that fails says so in the log and the others go on.
 --
 -- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and is put
 -- back once more by this file as the interface is shown. From its first frame to the end of the opening the view answers
@@ -255,22 +254,12 @@ function Restore(saved)
         put('the screen read again', function() Check(saved) end)
         return
     end
-    local hide, waiting = gamemain.HideGameUI, true  -- (`waiting`: the interface is not shown yet)
-    local function shown()
-        if not waiting then return end
-        waiting = false
-        gamemain.HideGameUI = hide
+    ForkThread(function()
+        -- (the opening is over at the first frame at which the interface is no longer hidden: the game's HideGameUI('off')
+        -- sets its flag first and shows every panel in that call)
+        while gamemain.gameUIHidden do WaitFrames(1) end
         put('the camera', function() import('/moho64ui/lua/savedgame.lua').RestoreCamera() end)
         put("a loaded game's screen", function() PutBack(saved) end)
         put('the screen read again', function() Check(saved) end)
-    end
-    gamemain.HideGameUI = function(state)
-        local ok, why = pcall(hide, state)  -- (the screen is put back even where the game's own call fails)
-        if not ok then WARN("moho64ui: a loaded game's screen, the interface's " .. (state == 'off' and 'showing' or 'hiding') .. ": " .. tostring(why)) end
-        if waiting and state == 'off' then shown() end
-    end
-    ForkThread(function()  -- (should that 'off' never come: the same after a while)
-        WaitSeconds(15)
-        shown()
     end)
 end
