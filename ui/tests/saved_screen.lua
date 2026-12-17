@@ -9,15 +9,14 @@
 --            are kept in the preferences; quick-saved
 --   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
 --            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
---            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner, and
---            slid the camera away under the loading picture); once the screen is put back the values are read again, each
---            compared with the one before the save, the camera among them (a pointer the interface was not told of moved
---            it away under the loading picture) and the music among them (the battle's cue: the game's first frame used
---            to start the peace's); the view is not locked, an arrow key moves it at once, and the peace music comes back
---            200 ticks after the battle's last notice
---   edge:    as load, with the pointer telling the interface it lies at the screen's left edge from the load on
---            (moho64ui_MouseMove: a full screen's way, without a window): the edge moves the view under the loading
---            picture; the pointer having left the edge, the camera is where it was saved as the interface is shown
+--            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner). Until
+--            the interface is shown the view is locked, as the game locked it, and let go then; once the screen is put
+--            back the values are read again, each compared with the one before the save, the camera among them and the
+--            music (the battle's cue: the game's first frame used to start the peace's); an arrow key moves the view at
+--            once, and the peace music comes back 200 ticks after the battle's last notice
+--   edge:    as load, with the pointer telling the interface that it lies at the screen's left edge from the load on
+--            (moho64ui_MouseMove: a full screen's way, without a window): under the loading picture the camera does not
+--            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved
 --   hidden:  a live game (seed 8), in the peace's music: the minimap on, the screen read, the interface hidden,
 --            quick-saved, the interface shown, that save loaded over the running game; once the screen is put back (the
 --            interface hidden, as it was saved) the interface is shown again and the values kept under a hidden interface
@@ -324,10 +323,23 @@ if rawget(_G, 'moho64ui_loadedGame') then
         local was = GetPreference(hiddenCase and keyHidden or case == "left" and keyLeft or key) or {}
         check("the screen before the save is kept", was.selected ~= nil, true)
         if was.selected == nil then return Finish() end
-        if edgeCase then
-            check("the edge moves the view under the loading picture", WaitFor(function() return CameraText() ~= was.camera end, 3000), true)
-            moho64ui_MouseMove(600, 400)  -- (the pointer leaves the edge, still under the picture)
+        -- Under the loading picture, until the interface is shown, the view is locked as the game locked it: the pointer at
+        -- the edge and the arrow keys move nothing there. (The screen put back selects the units in that same frame; in
+        -- hidden the interface is hidden again from then on.)
+        -- (the camera's place as the pointer and the keys would move it: the focus, the zoom, the heading. The pitch is
+        -- left out here: in a split game the view is whole until the screen is put back, and a whole view reads the
+        -- camera's pitch as another: 0.9228 for the 0.9457 saved)
+        local function Place(text) return string.gsub(text, ' %S+$', '') end
+        local moved, locked, savedPlace = false, true, Place(was.camera)
+        while gamemain.gameUIHidden and not (GetSelectedUnits() or {})[1] do
+            if Place(CameraText()) ~= savedPlace then moved = true end
+            locked = locked and worldview.IsInputLocked()
+            WaitFrames(1)
         end
+        if edgeCase then moho64ui_MouseMove(600, 400) end  -- (the pointer leaves the edge as the interface is shown)
+        check("the view is locked until the interface is shown", locked, true)
+        check("the camera does not move under the loading picture", moved, false)
+        check("the view is let go as the interface is shown", WaitFor(function() return not worldview.IsInputLocked() end, 60), true)
         -- nothing is selected in a loaded game before its screen is put back
         check("the screen is put back", WaitFor(function() return (GetSelectedUnits() or {})[1] ~= nil end, 3000), true)
         -- (savedscreen.lua reads the screen again 1.5 seconds after the restore and compares it with the save, field by
@@ -341,8 +353,7 @@ if rawget(_G, 'moho64ui_loadedGame') then
             WaitSeconds(1)
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
-        if edgeOn then  -- (nothing waits for the mouse: the keys work from the first frame on)
-            check("the view is not locked", worldview.IsInputLocked(), false)
+        if edgeOn then  -- (nothing waits for the mouse once the interface is shown: the keys work at once)
             local before = CameraText()
             ConExecute("ui_ArrowKeysScrollView 1")
             moho64ui_Key(316, nil, "down")

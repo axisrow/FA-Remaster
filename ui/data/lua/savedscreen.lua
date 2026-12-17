@@ -21,12 +21,12 @@
 -- sets that first and shows every panel in the same call. Where the interface is not hidden for its opening (a
 -- campaign's), all is put back at once. Every step is on its own: one that fails says so in the log and the others go on.
 --
--- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and is put
--- back once more by this file as the interface is shown. From its first frame to the end of the opening the view answers
--- the pointer and the keys under the loading picture and the animations: a pointer lying at the edge of the screen (a
--- full screen's) slides the camera away, some 400 units of the map, before anything is seen. Nothing is locked: the keys
--- and the clicks work from the first frame on. A pointer the interface was not told of yet (a mouse that has not moved
--- since the load) moves nothing: so the engine's own rule is, in maui/worldview.cpp (UiManager::mouseReported).
+-- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and nothing
+-- moves it until the interface is shown: the view stays locked, as the game locked it, until then (hook/lua/ui/game/worldview.lua),
+-- where the game unlocks it at its first frame, with the interface still hidden under the loading picture (a pointer at
+-- the edge of a full screen slid the camera away, some 400 units of the map, before anything was seen). From then on the
+-- keys and the clicks work at once. A pointer the interface was not told of yet (a mouse that has not moved since the
+-- load) moves nothing at any time: so the engine's own rule is, in maui/worldview.cpp (UiManager::mouseReported).
 
 local Game = '/lua/ui/game/'
 
@@ -254,11 +254,14 @@ function Restore(saved)
         put('the screen read again', function() Check(saved) end)
         return
     end
+    -- The opening runs: the interface is hidden for its animations under the loading picture. The view stays locked, as the
+    -- game locked it, until the interface is shown (worldview.lua's hook), and the screen is put back then: the first frame
+    -- at which the interface is no longer hidden.
+    put('the view, kept locked until the interface is shown', function() import(Game .. 'worldview.lua').KeepLockedUntilShown() end)
     ForkThread(function()
-        -- (the opening is over at the first frame at which the interface is no longer hidden: the game's HideGameUI('off')
-        -- sets its flag first and shows every panel in that call)
+        -- (the game's HideGameUI('off') sets its flag first and shows every panel in that call)
         while gamemain.gameUIHidden do WaitFrames(1) end
-        put('the camera', function() import('/moho64ui/lua/savedgame.lua').RestoreCamera() end)
+        put('the view, let go as the interface is shown', function() import(Game .. 'worldview.lua').UnlockInputNow() end)
         put("a loaded game's screen", function() PutBack(saved) end)
         put('the screen read again', function() Check(saved) end)
     end)

@@ -156,8 +156,9 @@ keeps no such state then either). The minimap is not put into such a save either
 taken in and its state reads as off whatever the player chose; the preference `stratview` holds it, and the loaded game
 makes the minimap by it.
 
-All of it is put back at the end of the interface's opening animations, in the first `HideGameUI('off')` after the load: while
-the interface is hidden a new selection builds no orders and no construction panel, and those animations show every panel.
+All of it is put back at the end of the interface's opening animations: the first frame at which the interface is no longer
+hidden after the load (the game's `HideGameUI('off')` sets its flag first and shows every panel in that call). While the
+interface is hidden a new selection builds no orders and no construction panel, and those animations show every panel.
 `/noscreen 1` after `--` makes a save without the screen; a save that has none is loaded with nothing put back.
 
 **The camera** is the engine's own to put back (`savedgame.lua`), and was put back exactly in every check — yet after a load
@@ -165,16 +166,25 @@ made the player's way it stood elsewhere, at the same zoom. The cause was the en
 interface reads the pointer at the screen's top-left corner (`UiManager::mouseX` and `mouseY` start at 0, 0), and from its
 first frame to the end of the opening (3.5 s, under the loading picture and the animations) the main view already answered
 the screen's edge, so in a full screen the camera slid away at about 120 units of the map a second (84 at the zoom of that
-save), all of it unseen ([the author's issue 19](https://github.com/invictus-1/FA-Remaster/issues/19)). The rule is the
-engine's now, in lines of this fork added to the parent's files and marked `[mousereported]`, none taken away: `ui/maui/control.h`
-has `UiManager::mouseReported`, false until `MouseMove` or `MouseButton` (`ui/maui/input.cpp`) tells the interface of the
-pointer, and `AdvanceCamera` (`ui/maui/worldview.cpp`) takes back what the screen's edge added while that is so. A mouse
-that has not moved since the load moves nothing; nobody locks the view, and the keys and the clicks work from the first
-frame on. (`savedscreen.lua` held the game's unlocking back and locked the views until the pointer moved for some hours
-that day: the arrow keys were not answered either.) What it keeps is the camera put back once more as the interface is
-shown, for a pointer that does lie at an edge under the loading picture and was told of. The flag `edgeScroll` is the
-window's own and is not touched. A new game is not touched either: its camera starts over the map's middle as far out as
-it goes, where the edge cannot move it.
+save), all of it unseen ([the author's issue 19](https://github.com/invictus-1/FA-Remaster/issues/19)). Two rules mend it,
+each where its cause is:
+
+- *A pointer the interface was not told of moves nothing* — the engine's rule, in lines of this fork added to the parent's
+  files and marked `[mousereported]`, none taken away: `ui/maui/control.h` has `UiManager::mouseReported`, false until
+  `MouseMove` or `MouseButton` (`ui/maui/input.cpp`) tells the interface of the pointer, and `AdvanceCamera`
+  (`ui/maui/worldview.cpp`) takes back what the screen's edge added while that is so. The flag `edgeScroll` is the window's
+  own and is not touched.
+- *A loaded game answers no input until its interface is shown* — the game's own lock, kept. The game locks the view as it
+  makes the screen (`gamemain.lua`: `CreateUI`; `worldview.lua`'s `LockInput` stops every input, the keys with the pointer,
+  and hides the cursor) and unlocks it at its first frame (`OnFirstUpdate`), 3.5 seconds before anything can be seen.
+  `ui/data/hook/lua/ui/game/worldview.lua`, a hook of this fork, keeps that unlocking for a game whose screen is restored:
+  `savedscreen.lua` asks for it (`KeepLockedUntilShown`) and ends it as the interface is shown (`UnlockInputNow`), when what
+  the game asked for meanwhile is answered and nothing it did not ask for. So a pointer lying at an edge under the loading
+  picture, told of or not, moves nothing there; from the showing on the keys and the clicks work at once.
+
+(For some hours that day the first mend did otherwise: the views stayed locked after the showing too, until the mouse
+moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both are gone.) A new
+game is not touched: its camera starts over the map's middle as far out as it goes, where the edge cannot move it.
 
 **The music** is kept too. FAF's `UserMusic.lua` plays one cue in a battle and one in the peace, and keeps which in its
 own locals, which a load makes anew; the first frame of any game starts the peace (`gamemain.lua`: `OnFirstUpdate`), so a
@@ -205,11 +215,13 @@ game (a selection, a build order chosen, the build mode, the panels, the minimap
 list, the camera where the screen's edge moves it, the music of a battle), reads it as twenty values (the camera's place,
 zoom, heading and pitch among them), keeps them in the preferences and quick-saves; `load` loads that save from the main
 menu with the screen's edge set to move the view and the mouse never telling the interface where it is, as after a load
-it has not moved, and compares every value with the one before the save, then asks that the view is not locked, that an
-arrow key moves it and that the peace music comes back 200 ticks after the battle's last notice; `edge` loads it with the
-pointer telling the interface that it lies at the left edge under the loading picture, and leaving it there: the edge
-moves the view under the picture, and the camera is where it was saved as the interface is shown (a full screen's way,
-without a window: `moho64ui_EdgeScroll`, `moho64ui_MouseMove`); `hidden` saves in the peace's music, with the minimap on
+it has not moved, and compares every value with the one before the save; `edge` loads it with the pointer telling the
+interface that it lies at the left edge under the loading picture, and leaving it as the interface is shown (a full
+screen's way, without a window: `moho64ui_EdgeScroll`, `moho64ui_MouseMove`). In each case that loads the view is asked to
+be locked until the interface is shown and let go then, and the camera's place (the focus, the zoom, the heading: a whole
+view reads the pitch of a split game's camera as another) not to move under the loading picture — without the game's lock
+kept, `edge` fails on both lines; then an arrow key is to move the view at once, and in `load` the peace music is to come
+back 200 ticks after the battle's last notice; `hidden` saves in the peace's music, with the minimap on
 and the interface hidden, shows the interface again, loads that save over the running game and, the interface shown once
 more, compares the values that a save made so keeps (thirteen; the panels under a hidden interface are not kept). The
 minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and
@@ -222,8 +234,10 @@ variable above in each of these, which are run on a copy of the preferences (`--
 2026, without a window, each ended `TEST done: 0 failed` on the build with the engine's lines — and without those lines
 `load` failed on its camera's line, the camera 233 units from where it was saved. The same day in the game's window,
 through the launcher, on the player's own settings and a save whose camera stood where theirs did (667.3, 18.7, 343.0;
-zoom 27.92), the mouse not moved: the camera there at once and for 8 seconds, the view unlocked from its first frame, the
-left arrow moving it 53 units in half a second, the screen read again without a difference. The commands:
+zoom 27.92), the mouse not moved: under the loading picture the view locked and the camera still; the view let go as the
+interface was shown, the camera where it was saved for 8 seconds; the left arrow moving it 100 units in half a second; the
+screen read again without a difference. The same once more with the pointer telling the interface that it lay at the
+screen's edge under the picture and leaving it as the interface was shown. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
