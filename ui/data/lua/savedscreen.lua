@@ -22,11 +22,11 @@
 -- fails says so in the log and the others go on.
 --
 -- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and is put
--- back once more by this file as the interface is shown. From its first frame to the end of the opening the view
--- answers the pointer and the keys under the loading picture and the animations: a pointer lying at the edge of the
--- screen (a full screen's) slides the camera away, some 400 units of the map, before anything is seen. The game locks
--- the view as it makes it and unlocks it at its first frame (gamemain.lua: OnFirstUpdate): that unlocking is kept until
--- the interface is shown, and after it still, should the pointer rest at an edge, until it moves from there.
+-- back once more by this file as the interface is shown. From its first frame to the end of the opening the view answers
+-- the pointer and the keys under the loading picture and the animations: a pointer lying at the edge of the screen (a
+-- full screen's) slides the camera away, some 400 units of the map, before anything is seen. Nothing is locked: the keys
+-- and the clicks work from the first frame on. A pointer the interface was not told of yet (a mouse that has not moved
+-- since the load) moves nothing: so the engine's own rule is, in maui/worldview.cpp (UiManager::mouseReported).
 
 local Game = '/lua/ui/game/'
 
@@ -212,48 +212,20 @@ end
 -- saved: what Collect put into the save's `state.screen`; nothing for a save that has none.
 function Restore(saved)
     if not saved then return end
-    local gamemain, worldview = import(Game .. 'gamemain.lua'), import(Game .. 'worldview.lua')
+    local gamemain = import(Game .. 'gamemain.lua')
     if not gamemain.gameUIHidden then return put("a loaded game's screen", function() PutBack(saved) end) end
-    -- The game's unlocking of the view at its first frame is kept back while the opening runs (`kept`); `asked`: the game
-    -- asked for it meanwhile.
-    local unlock, kept, asked = worldview.UnlockInput, true, false
-    worldview.UnlockInput = function()
-        if kept then
-            asked = true
-            return
-        end
-        return unlock()
-    end
-    local hide = gamemain.HideGameUI
+    local hide, waiting = gamemain.HideGameUI, true  -- (`waiting`: the interface is not shown yet)
     local function shown()
-        if not kept then return end
-        kept = false
+        if not waiting then return end
+        waiting = false
         gamemain.HideGameUI = hide
-        worldview.UnlockInput = unlock
         put('the camera', function() import('/moho64ui/lua/savedgame.lua').RestoreCamera() end)
         put("a loaded game's screen", function() PutBack(saved) end)
-        put('the view, held while the pointer rests at an edge', function()
-            local frame, rest = GetFrame(0), GetMouseScreenPos()
-            local ok, option = pcall(import('/lua/user/prefs.lua').GetOption, 'screen_edge_pans_main_view')
-            local panning = not ok or (option ~= 0 and option ~= false and option ~= nil)  -- (the option the engine's edge panning reads)
-            local function free()  -- (nothing would move the view: the pointer left the place it had at the load, or is not at an edge)
-                local now = GetMouseScreenPos()
-                return now.x ~= rest.x or now.y ~= rest.y or (now.x > 0 and now.y > 0 and now.x < frame.Width() - 1 and now.y < frame.Height() - 1)
-            end
-            if not panning or free() then return asked and unlock() end
-            for _, view in { worldview.viewLeft, worldview.viewRight } do  -- (the screen put back may have made the views anew, unlocked)
-                if view then view:LockInput() end
-            end
-            ForkThread(function()
-                while not free() do WaitFrames(1) end
-                unlock()
-            end)
-        end)
     end
     gamemain.HideGameUI = function(state)
         local ok, why = pcall(hide, state)  -- (the screen is put back even where the game's own call fails)
         if not ok then WARN("moho64ui: a loaded game's screen, the interface's " .. (state == 'off' and 'showing' or 'hiding') .. ": " .. tostring(why)) end
-        if kept and state == 'off' then shown() end
+        if waiting and state == 'off' then shown() end
     end
     ForkThread(function()  -- (should that 'off' never come: the same after a while)
         WaitSeconds(15)

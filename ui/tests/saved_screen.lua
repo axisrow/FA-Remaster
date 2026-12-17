@@ -5,14 +5,17 @@
 -- follows. The case after "--" (/savecase):
 --   save:    a live game (--stage setup --session <a game's configuration> --seed 7): at tick 250 the screen set up (a
 --            selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the
---            idle list), read as named values, which are kept in the preferences; quick-saved
---   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded; once the screen is put back
---            the values are read again, each compared with the one before the save. The camera is one of them: the view
---            is not to answer the pointer and the keys under the loading picture (savedscreen.lua: a pointer at the edge
---            of a full screen slid the camera away before anything was seen)
---   edge:    as load, with the screen's edge moving the view and the pointer lying at the screen's left edge from the load
---            on (moho64ui_EdgeScroll and moho64ui_MouseMove: a full screen's way, without a window): the camera where it
---            was saved, and the view still waiting (worldview.IsInputLocked) until the pointer moves
+--            idle list, the camera where the screen's edge moves it), read as named values, which are kept in the
+--            preferences; quick-saved
+--   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
+--            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is, as it has not moved
+--            since the load (savedscreen.lua: a pointer the interface was not told of reads as the screen's corner, and
+--            slid the camera away under the loading picture); once the screen is put back the values are read again, each
+--            compared with the one before the save, the camera among them; the view is not locked, and an arrow key moves
+--            it at once
+--   edge:    as load, with the pointer telling the interface it lies at the screen's left edge from the load on
+--            (moho64ui_MouseMove: a full screen's way, without a window): the edge moves the view under the loading
+--            picture; the pointer having left the edge, the camera is where it was saved as the interface is shown
 --   hidden:  a live game (seed 8): the minimap on, the screen read, the interface hidden, quick-saved, the interface
 --            shown, that save loaded over the running game; once the screen is put back (the interface hidden, as it was
 --            saved) the interface is shown again and the values kept under a hidden interface compared. The minimap is
@@ -269,6 +272,15 @@ local function Prepare(minimapOn)
         local tab = construction.GetTabByID('RCH')
         if tab and not tab:IsChecked() then tab:SetCheck(true) end
     end)
+    -- in from the map's corner, where the screen's edge moves the camera (at the start's distance, over the middle, it
+    -- cannot)
+    set("the camera where the screen's edge moves it", function()
+        local camera = GetCamera('WorldCamera')
+        local s = camera:SaveSettings()
+        s.Zoom = 25
+        s.Focus = Vector(s.Focus.x - 120, s.Focus.y, s.Focus.z - 120)
+        camera:RestoreSettings(s)
+    end)
 end
 
 -- The game saved as `name`: the engine's answer once the file is written (InternalSaveGame calls done(worked, error) then;
@@ -285,14 +297,21 @@ local key, keyHidden, keyLeft = "moho64ui_test_saved_screen", "moho64ui_test_sav
 if rawget(_G, 'moho64ui_loadedGame') then
     ForkThread(function()
         local gamemain, worldview = of('gamemain'), of('worldview')
-        if case == "edge" then  -- (a full screen's edge moves the view, and the pointer lies at the screen's left edge from now on)
+        local edgeCase = case == "edge"
+        local edgeOn = case == "load" or edgeCase  -- (a full screen's edge set to move the view, as a live window sets it)
+        if edgeOn then
+            ConExecute("ui_ScreenEdgeScrollView 1")
             moho64ui_EdgeScroll(true)
-            moho64ui_MouseMove(0, 500)
         end
+        if edgeCase then moho64ui_MouseMove(0, 500) end  -- (the pointer lies at the screen's left edge from now on)
         local hiddenCase = case == "hidden"
         local was = GetPreference(hiddenCase and keyHidden or case == "left" and keyLeft or key) or {}
         check("the screen before the save is kept", was.selected ~= nil, true)
         if was.selected == nil then return Finish() end
+        if edgeCase then
+            check("the edge moves the view under the loading picture", WaitFor(function() return CameraText() ~= was.camera end, 3000), true)
+            moho64ui_MouseMove(600, 400)  -- (the pointer leaves the edge, still under the picture)
+        end
         -- nothing is selected in a loaded game before its screen is put back
         check("the screen is put back", WaitFor(function() return (GetSelectedUnits() or {})[1] ~= nil end, 3000), true)
         WaitSeconds(1.5)
@@ -302,11 +321,14 @@ if rawget(_G, 'moho64ui_loadedGame') then
             WaitSeconds(1)
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
-        if case == "edge" then
-            check("the view waits while the pointer rests at the edge", worldview.IsInputLocked(), true)
-            moho64ui_MouseMove(600, 400)
-            check("the view answers once the pointer has moved", WaitFor(function() return not worldview.IsInputLocked() end, 60), true)
-            check("camera after the pointer moved", CameraText(), was.camera)
+        if edgeOn then  -- (nothing waits for the mouse: the keys work from the first frame on)
+            check("the view is not locked", worldview.IsInputLocked(), false)
+            local before = CameraText()
+            ConExecute("ui_ArrowKeysScrollView 1")
+            moho64ui_Key(316, nil, "down")
+            local moved = WaitFor(function() return CameraText() ~= before end, 300)
+            moho64ui_Key(316, nil, "up")
+            check("an arrow key moves the view", moved, true)
         end
         Finish()
     end)

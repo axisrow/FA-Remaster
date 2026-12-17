@@ -3155,12 +3155,17 @@ void AdvanceCamera(lua_State* L, Camera* c, float seconds) {
     // option "screen_edge_pans_main_view" sets, and only on a screen the game fills).
     // [head2] Only while the mouse is on head 0 (FAF's option is "Screen Edge Pans Main View"; the mouse leaving head 0
     // for head 1 across their shared edge would otherwise leave mouseX at the edge and pan on). Ours, INFERRED.
+    // [mousereported] (this fork) What the edge adds is taken back while the interface was not told of the mouse yet
+    // (UiManager::mouseReported): a loaded game's view, a mouse not moved since the load, slid its camera away under the
+    // loading picture. The flag edgeScroll is the window's own (set every frame of a live one) and is left as it is.
     UiManager& ui = UserState::From(L)->ui();
+    const float beforeEdgeX = dx, beforeEdgeY = dy;
     if (ui.edgeScroll && ui.mouseHead == 0 && !ui.holdPointer && keys.edgePans) {
       if (ui.mouseX <= 0) dx += rate;
       if (ui.mouseY <= 0) dy += rate;
       if (ui.mouseX >= static_cast<float>(ui.width() - 1)) dx -= rate;
       if (ui.mouseY >= static_cast<float>(ui.height() - 1)) dy -= rate;
+      if (!ui.mouseReported) dx = beforeEdgeX, dy = beforeEdgeY;  // [mousereported]
     }
     // The arrow keys (its switch ui_ArrowKeysScrollView, the option "arrow_keys_pan_main_view").
     if (keys.arrowsPan) {
