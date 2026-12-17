@@ -156,24 +156,44 @@ All of it is put back at the end of the interface's opening animations, in the f
 the interface is hidden a new selection builds no orders and no construction panel, and those animations show every panel.
 `/noscreen 1` after `--` makes a save without the screen; a save that has none is loaded with nothing put back.
 
+**The camera** is the engine's own to put back (`savedgame.lua`), and was put back exactly in every check — yet after a load
+made the player's way it stood elsewhere, at the same zoom. The cause: from its first frame to the end of the opening (3.5 s,
+under the loading picture and the animations) the main view already answered the screen's edge, and the pointer's place is
+not known to the new interface until the mouse moves: it reads as the screen's top-left corner, and in a full screen the view
+slides away at about 120 units of the map a second (84 at the zoom of that save), all of it unseen. The game locks the view
+as it makes it and unlocks it at its first frame (`gamemain.lua`: `OnFirstUpdate`); `savedscreen.lua` keeps that unlocking
+back until the interface is shown, puts the camera back once more there, and after it keeps the view locked while the pointer
+rests where it lay at the load and at an edge of the screen: the view answers as the pointer moves (until then the arrow
+keys do not move it either). Where the option "screen_edge_pans_main_view" is off, the view is unlocked at once. A new game
+is not touched: its camera starts over the map's middle as far out as it goes, where the edge cannot move it.
+
 The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
 game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the idle
-list), reads it as eighteen values, keeps them in the preferences and quick-saves; `load` loads that save from the main menu
-and compares every value with the one before the save; `hidden` saves with the minimap on and the interface hidden, shows
-the interface again, loads that save over the running game and, the interface shown once more, compares the values that a
-save made so keeps (eleven; the panels under a hidden interface are not kept). The minimap is read only with the interface
-shown: put into a save made under a hidden interface, it came back as off and switched the minimap off after the load,
-into the profile too (found by a review of 17 December 2026: `hidden` failed on that line before the mend and passes
-after). The game's speed is among the values only where the session's is adjustable (`GameSpeed = "adjustable"` in the
-session file). `moho64ui` needs the variable above in each of these, which are run on a copy of the preferences (`--prefs`;
-the language `EN`); on 17 December 2026, without a window, each ended `TEST done: 0 failed`:
+list), reads it as nineteen values (the camera's place, zoom, heading and pitch among them), keeps them in the preferences
+and quick-saves; `load` loads that save from the main menu and compares every value with the one before the save; `edge`
+loads it as `load` does with the screen's edge moving the view and the pointer lying at that edge (a full screen's way,
+without a window: `moho64ui_EdgeScroll`, `moho64ui_MouseMove`): the camera where it was saved, and the view waiting until
+the pointer moves (three of its lines failed before the camera's mend); `hidden` saves with the minimap on and the
+interface hidden, shows the interface again, loads that save over the running game and, the interface shown once more,
+compares the values that a save made so keeps (twelve; the panels under a hidden interface are not kept). The minimap is
+read only with the interface shown: put into a save made under a hidden interface, it came back as off and switched the
+minimap off after the load, into the profile too (found by a review of 17 December 2026: `hidden` failed on that line
+before the mend and passes after); `left` is the player's own way: a game launched from the skirmish lobby, the screen set
+up and saved, left for the menu, then loaded through the lobby's Load button and its dialog's file picker. The game's
+speed is among the values only where the session's is adjustable (`GameSpeed = "adjustable"` in the session file).
+`moho64ui` needs the variable above in each of these, which are run on a copy of the preferences (`--prefs`; the language
+`EN`); on 17 December 2026, without a window, each ended `TEST done: 0 failed`:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
     moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/saved_screen.lua \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-load.log -- /savecase load
+    moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/saved_screen.lua \
+             --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-edge.log -- /savecase edge
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 8 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-hidden.log -- /savecase hidden
+    moho64ui --init <init.lua> --prefs <a copy> --stage setup --size 1920x1080 --lua ui/tests/saved_screen.lua --lua-again \
+             --game-lua ui/tests/saved_screen.lua --frames 400000 --log screen-left.log -- /savecase left
 
 The same day, before the check was in the tree and before the minimap's mend, the screen was compared in the game's window
 by a script outside the repository, over a running game and from the main menu: none different. Not checked: several kinds

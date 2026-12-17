@@ -7,12 +7,21 @@
 --            selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the
 --            idle list), read as named values, which are kept in the preferences; quick-saved
 --   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded; once the screen is put back
---            the values are read again, each compared with the one before the save
+--            the values are read again, each compared with the one before the save. The camera is one of them: the view
+--            is not to answer the pointer and the keys under the loading picture (savedscreen.lua: a pointer at the edge
+--            of a full screen slid the camera away before anything was seen)
+--   edge:    as load, with the screen's edge moving the view and the pointer lying at the screen's left edge from the load
+--            on (moho64ui_EdgeScroll and moho64ui_MouseMove: a full screen's way, without a window): the camera where it
+--            was saved, and the view still waiting (worldview.IsInputLocked) until the pointer moves
 --   hidden:  a live game (seed 8): the minimap on, the screen read, the interface hidden, quick-saved, the interface
 --            shown, that save loaded over the running game; once the screen is put back (the interface hidden, as it was
 --            saved) the interface is shown again and the values kept under a hidden interface compared. The minimap is
 --            among them, and read after the showing: under a hidden interface GetMinimapState gives false whatever the
 --            player chose, and a save made so once switched the minimap off after its load.
+--   left:    the player's own way (--stage setup --size 1920x1080 --lua ... --lua-again --game-lua ... --seed 9): a game
+--            launched from the skirmish lobby, at tick 250 the screen set up and saved as ScreenLeft, left for the menu
+--            (ExitGame); the lobby again from the main menu, its Load button, that save in the dialog's file picker:
+--            loaded, and compared as in load
 -- The game's speed is among the values where the session's is adjustable (GameSpeed = "adjustable"); else it stays.
 -- Every check logs "TEST ok ..." or "TEST FAIL ..."; the last line is "TEST done: <n> failed".
 local failed = 0
@@ -51,12 +60,67 @@ end
 if not rawget(_G, "SessionIsActive") or not SessionIsActive() then
     ForkThread(function()
         WaitSeconds(0.5)
-        if case == "load" then
+        if case == "load" or case == "edge" then
             local ok, code, text = LoadSavedGame(File("ScreenTest"))
             check("the save loads", ok and true or tostring(code) .. " " .. tostring(text), true)
             if not ok then return Finish() end
             WaitSeconds(90)
             LOG("TEST FAIL the main menu was not left for the loaded game")
+        elseif case == "left" then
+            -- (the lobby as ui/tests/lobby_secondvisit.lua drives it: made here at the first visit, and from the main menu's
+            -- Skirmish button after the game; then its Load button, the save chosen in the dialog's file picker)
+            local function upvalue(fn, name)
+                if type(fn) ~= 'function' then return nil end
+                for i = 1, 200 do
+                    local n, v = debug.getupvalue(fn, i)
+                    if not n then break end
+                    if n == name then return v end
+                end
+            end
+            local lobby, launched = import('/lua/ui/lobby/lobby.lua'), GetFrontEndData('saved_screen_left')
+            if not launched then
+                lobby.CreateLobby('None', 0, 'Tester', nil, nil, GetFrame(0), function() end)
+                lobby.HostGame("Tester's Skirmish", '/maps/SCMP_009/SCMP_009_scenario.lua', true)
+            else
+                local menu
+                for i = 1, 600 do
+                    menu = import('/lua/ui/menus/main.lua')
+                    if menu.ButtonSkirmish then break end
+                    WaitFrames(1)
+                end
+                WaitFrames(60)
+                menu.ButtonSkirmish()
+            end
+            local GUI
+            for i = 1, 600 do
+                GUI = upvalue(lobby.SetRuleTitleText, 'GUI')
+                if type(GUI) == 'table' and GUI.uiCreated then
+                    WaitFrames(30)
+                    break
+                end
+                GUI = nil
+                WaitFrames(1)
+            end
+            check("the lobby is up", GUI ~= nil, true)
+            if not GUI then return Finish() end
+            if not launched then
+                GUI.launchGameButton:OnClick(GUI.launchGameButton)
+                WaitSeconds(90)
+                LOG("TEST FAIL the lobby's launch did not start the game")
+                return Finish()
+            end
+            GUI.loadButton:OnClick(GUI.loadButton)
+            WaitFrames(10)
+            local dialog = upvalue(import('/lua/ui/dialogs/saveload.lua').OnNISBegin, 'dlg')
+            local picker = dialog and moho64ui_ControlAt(dialog.Left() + 46, dialog.Top() + 121)  -- (inside the dialog's file picker)
+            while picker and not picker.DoSelectBehavior do picker = picker:GetParent() end
+            check("the lobby's Load dialog is open, with its file picker", picker ~= nil, true)
+            if not picker then return Finish() end
+            picker:SetFilename('ScreenLeft')
+            WaitFrames(5)
+            picker:DoSelectBehavior()
+            WaitSeconds(90)
+            LOG("TEST FAIL the lobby was not left for the loaded game")
         end
         Finish()
     end)
@@ -65,10 +129,14 @@ end
 
 -- The screen as named values, each a line of text. Read with the interface shown: under a hidden interface every panel
 -- is taken in, the minimap's window among them.
+local function CameraText()
+    local s = GetCamera('WorldCamera'):SaveSettings()
+    return string.format('%.1f %.1f %.1f %.2f %.4f %.4f', s.Focus.x, s.Focus.y, s.Focus.z, s.Zoom, s.Heading, s.Pitch)
+end
 local order = { 'selected', 'command', 'buildMode', 'construction', 'scoreHidden', 'mfdHidden', 'menuBarHidden', 'groupsHidden',
-                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat' }
+                'econHidden', 'avatarsHidden', 'objectivesHidden', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'camera' }
 -- What a save made with the interface hidden keeps too (the panels under it are not kept then: docs/macos-fork.md)
-local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat' }
+local kept = { 'selected', 'command', 'buildMode', 'construction', 'minimap', 'split', 'reclaim', 'idle', 'speed', 'uiHidden', 'chat', 'camera' }
 local function Screen()
     local s = {}
     local function read(name, fn)
@@ -123,6 +191,7 @@ local function Screen()
         local model = import(Game .. 'chat/ChatModel.lua').GetSingleton()
         return tostring(model.WindowVisible()) .. ' ' .. tostring(model.Pinned()) .. ' ' .. tostring(model.Recipient()) .. ' ' .. table.getn(model.History())
     end)
+    read('camera', CameraText)
     return s
 end
 local function Compare(what, got, want, names)
@@ -211,13 +280,17 @@ local function Save(name)
     return said
 end
 
-local key, keyHidden = "moho64ui_test_saved_screen", "moho64ui_test_saved_screen_hidden"
+local key, keyHidden, keyLeft = "moho64ui_test_saved_screen", "moho64ui_test_saved_screen_hidden", "moho64ui_test_saved_screen_left"
 
 if rawget(_G, 'moho64ui_loadedGame') then
     ForkThread(function()
-        local gamemain = of('gamemain')
+        local gamemain, worldview = of('gamemain'), of('worldview')
+        if case == "edge" then  -- (a full screen's edge moves the view, and the pointer lies at the screen's left edge from now on)
+            moho64ui_EdgeScroll(true)
+            moho64ui_MouseMove(0, 500)
+        end
         local hiddenCase = case == "hidden"
-        local was = GetPreference(hiddenCase and keyHidden or key) or {}
+        local was = GetPreference(hiddenCase and keyHidden or case == "left" and keyLeft or key) or {}
         check("the screen before the save is kept", was.selected ~= nil, true)
         if was.selected == nil then return Finish() end
         -- nothing is selected in a loaded game before its screen is put back
@@ -229,6 +302,12 @@ if rawget(_G, 'moho64ui_loadedGame') then
             WaitSeconds(1)
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
+        if case == "edge" then
+            check("the view waits while the pointer rests at the edge", worldview.IsInputLocked(), true)
+            moho64ui_MouseMove(600, 400)
+            check("the view answers once the pointer has moved", WaitFor(function() return not worldview.IsInputLocked() end, 60), true)
+            check("camera after the pointer moved", CameraText(), was.camera)
+        end
         Finish()
     end)
     return
@@ -240,6 +319,19 @@ ForkThread(function()
     Tick(250)
     WaitFor(function() return not gamemain.gameUIHidden end, 3000)  -- (the opening's end)
     local hiddenCase = case == "hidden"
+    if case == "left" then  -- (the player's way: the screen set up and saved, then the game left for the menu)
+        Prepare(false)
+        WaitSeconds(1.5)
+        local before = Screen()
+        SetPreference(keyLeft, before)
+        local said = Save('ScreenLeft')
+        LOG("TEST note the save: " .. said)
+        check("the save is written", string.find(said, "^true") ~= nil, true)
+        SetFrontEndData('saved_screen_left', true)
+        WaitSeconds(0.5)
+        ExitGame()
+        return
+    end
     Prepare(hiddenCase)
     WaitSeconds(1.5)
     local before = Screen()
