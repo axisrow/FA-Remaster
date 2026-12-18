@@ -319,10 +319,10 @@ const std::vector<const char*>& ConsoleNames() {
         "remaster_palette", "remaster_timeline", "remaster_step", "remaster_follow_cam", "remaster_lamp_colour", "remaster_scorch",
         "remaster_ocean_glitter", "remaster_shore_soak", "remaster_shield_bend", "remaster_unit_glow", "remaster_sharpen",
         "remaster_gateway", "remaster_ghost_look", "remaster_guide", "remaster_cloak_look", "remaster_stealth_veil",
-        "remaster_sea_sparkle", "remaster_unit_detail", "remaster_fine_metal", "remaster_cloud_layout", "remaster_storm_clouds", "remaster_night_sky",
+        "remaster_sea_sparkle", "remaster_clear_water", "remaster_ship_motion", "remaster_clear_streams", "remaster_ship_waves", "remaster_unit_detail", "remaster_fine_metal", "remaster_cloud_layout", "remaster_storm_clouds", "remaster_night_sky",
         "remaster_menu_background", "remaster_menu_sound", "remaster_haze_mist", "remaster_warpin_colours",
         "remaster_water_mirror", "remaster_wrecks_once_seen", "remaster_allies_pause_marks", "remaster_head_lamp_colour",
-        "remaster_wreck_poses", "remaster_land_mirror", "remaster_contrail_vapour", "remaster_outside_shadows", "remaster_sounds"};
+        "remaster_wreck_poses", "remaster_land_mirror", "remaster_contrail_vapour", "remaster_outside_shadows", "remaster_sounds", "remaster_dense_shields", "remaster_light_prototype", "remaster_legacy_campaign"};
     std::sort(all.begin(), all.end(), ConNameLess);
     return all;
   }();
@@ -416,6 +416,27 @@ int l_LooksForTests(lua_State* L) {
   lua_rawset(L, -3);
   lua_pushstring(L, "wreckPoses");
   lua_pushboolean(L, looks.wreckPoses);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "clearWater");
+  lua_pushboolean(L, looks.clearWater);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "shipMotion");
+  lua_pushboolean(L, looks.shipMotion);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "clearStreams");
+  lua_pushboolean(L, looks.clearStreams);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "shipWaves");
+  lua_pushboolean(L, looks.shipWaves);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "denseShields");
+  lua_pushboolean(L, looks.denseShields);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "lightPrototype");
+  lua_pushnumber(L, looks.lightPrototype);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "legacyCampaign");
+  lua_pushboolean(L, looks.legacyCampaign);
   lua_rawset(L, -3);
   lua_pushstring(L, "strongWaterMirror");
   lua_pushboolean(L, looks.strongWaterMirror);
@@ -1615,10 +1636,11 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
         key == "REMASTER_OCEAN_GLITTER" || key == "REMASTER_SHORE_SOAK" || key == "REMASTER_GATEWAY" ||
         key == "REMASTER_WARPIN_COLOURS" || key == "REMASTER_WATER_MIRROR" ||
         key == "REMASTER_GHOST_LOOK" || key == "REMASTER_GUIDE" || key == "REMASTER_CLOAK_LOOK" ||
-        key == "REMASTER_STEALTH_VEIL" || key == "REMASTER_SEA_SPARKLE" || key == "REMASTER_UNIT_DETAIL" || key == "REMASTER_FINE_METAL" ||
+        key == "REMASTER_STEALTH_VEIL" || key == "REMASTER_SEA_SPARKLE" || key == "REMASTER_CLEAR_WATER" || key == "REMASTER_SHIP_MOTION" ||
+        key == "REMASTER_CLEAR_STREAMS" || key == "REMASTER_SHIP_WAVES" || key == "REMASTER_UNIT_DETAIL" || key == "REMASTER_FINE_METAL" ||
         key == "REMASTER_STORM_CLOUDS" || key == "REMASTER_WRECKS_ONCE_SEEN" || key == "REMASTER_ALLIES_PAUSE_MARKS" ||
         key == "REMASTER_WRECK_POSES" || key == "REMASTER_LAND_MIRROR" || key == "REMASTER_CONTRAIL_VAPOUR" ||
-        key == "REMASTER_OUTSIDE_SHADOWS" ||
+        key == "REMASTER_OUTSIDE_SHADOWS" || key == "REMASTER_DENSE_SHIELDS" || key == "REMASTER_LEGACY_CAMPAIGN" ||
         key == "REMASTER_NIGHT_SKY") {  // (the renderer's switches: 0 off, 1 on)
       bool& on = key == "REMASTER_ATMOSPHERE"         ? looks.atmosphere
                  : key == "REMASTER_SOFT_SHADOWS"     ? looks.softShadows
@@ -1640,6 +1662,10 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
                  : key == "REMASTER_CLOAK_LOOK"       ? looks.cloakLook
                  : key == "REMASTER_STEALTH_VEIL"     ? looks.stealthLook
                  : key == "REMASTER_SEA_SPARKLE"      ? looks.seaSparkle
+                 : key == "REMASTER_CLEAR_WATER"      ? looks.clearWater
+                 : key == "REMASTER_SHIP_MOTION"      ? looks.shipMotion
+                 : key == "REMASTER_CLEAR_STREAMS"    ? looks.clearStreams
+                 : key == "REMASTER_SHIP_WAVES"       ? looks.shipWaves
                  : key == "REMASTER_UNIT_DETAIL"      ? looks.unitDetail
                  : key == "REMASTER_FINE_METAL"       ? looks.fineMetal
                  : key == "REMASTER_STORM_CLOUDS"     ? looks.stormCells
@@ -1650,6 +1676,8 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
                  : key == "REMASTER_LAND_MIRROR"      ? looks.strongWaterMirror
                  : key == "REMASTER_CONTRAIL_VAPOUR"  ? looks.contrailVapour
                  : key == "REMASTER_OUTSIDE_SHADOWS"  ? looks.outsideShadows
+                 : key == "REMASTER_DENSE_SHIELDS"    ? looks.denseShields
+                 : key == "REMASTER_LEGACY_CAMPAIGN"  ? looks.legacyCampaign
                                                       : looks.weatherEffects;
       if (!value.empty()) on = value[0] == '1' || Upper(value).rfind("ON", 0) == 0 || Upper(value).rfind("TRUE", 0) == 0;
       return;
@@ -1659,6 +1687,13 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
       if (v.rfind("EVEN", 0) == 0 || v == "0" || v.rfind("OFF", 0) == 0 || v.rfind("FALSE", 0) == 0) looks.cloudLayout = 0;
       else if (v.rfind("MIXED", 0) == 0 || v == "1" || v.rfind("ON", 0) == 0 || v.rfind("TRUE", 0) == 0) looks.cloudLayout = 1;
       else if (v.rfind("VARIED", 0) == 0 || v == "2") looks.cloudLayout = 2;
+      return;
+    }
+    if (key == "REMASTER_LIGHT_PROTOTYPE") {  // (Lighting Prototype (Astra): off, cinematic or setons; 0 / 1 / 2 too)
+      const std::string v = Upper(value);
+      if (v.rfind("OFF", 0) == 0 || v == "0") looks.lightPrototype = 0;
+      else if (v.rfind("CINEMATIC", 0) == 0 || v == "1") looks.lightPrototype = 1;
+      else if (v.rfind("SETONS", 0) == 0 || v == "2") looks.lightPrototype = 2;
       return;
     }
     if (key == "REMASTER_SHIELD_BEND") {  // (Shield Bending: off, subtle or full; 0 / 1 / 2 too)

@@ -98,6 +98,22 @@ void Mixer::Start(int voice) {
   if (Voice* v = Find(voice)) v->started = true;
 }
 
+bool Mixer::Where(int voice, std::string* wave, double* seconds) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const Voice* v = Find(voice);
+  if (!v || !v->wave || v->releasing >= 0 || v->fadeStep > 0) return false;
+  *wave = v->wave->name, *seconds = v->position / v->wave->rate;
+  return true;
+}
+
+void Mixer::SetWhere(int voice, double seconds) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  Voice* v = Find(voice);
+  if (!v || !v->wave || v->started || !(seconds >= 0) || seconds > 1e6) return;
+  v->position = std::fmod(seconds * v->wave->rate, static_cast<double>(v->wave->frames));
+  v->delay = 0;
+}
+
 void Mixer::SetTimeCurves(int voice, std::shared_ptr<const TimeCurves> curves) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (Voice* v = Find(voice)) {
@@ -185,27 +201,6 @@ bool Mixer::PlaceOf(int voice, float* left, float* right) {
 bool Mixer::Alive(int voice) {
   std::lock_guard<std::mutex> lock(mutex_);
   return Find(voice) != nullptr;
-}
-
-// [soundwave] (this fork) See Mixer::Seek and Mixer::Where (mixer.h): a voice's place in its wave, set before it begins
-// to sound and read any time. A place that is not a finite number is not set (it comes from a save's file): the voice
-// begins where it was going to.
-void Mixer::Seek(int voice, float seconds) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  Voice* v = Find(voice);
-  if (!v || !v->wave || v->started || !(seconds > 0 && std::isfinite(seconds)) || v->wave->frames <= 0 ||
-      v->wave->rate <= 0)
-    return;
-  v->position = std::fmod(static_cast<double>(seconds) * v->wave->rate, static_cast<double>(v->wave->frames));
-}
-
-bool Mixer::Where(int voice, float* seconds, float* length) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  const Voice* v = Find(voice);
-  if (!v || !v->wave || v->wave->rate <= 0) return false;
-  if (seconds) *seconds = static_cast<float>(v->position / v->wave->rate);
-  if (length) *length = static_cast<float>(static_cast<double>(v->wave->frames) / v->wave->rate);
-  return true;
 }
 
 bool Mixer::Ready(int voice) {

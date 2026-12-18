@@ -37,6 +37,54 @@ upgrade's four settings; done 2026-10-17, ui a029a76 and the follow-up 1acb718).
 track (ground cover; answered 2026-10-17, her section 38; the atlas after the wrecks and the terrain materials). 33 is
 addressed to the interface track (a fifth lighting setting, Ground Detail; open).
 
+## 98. To the ui: ship motion, clearer streams and ships' waves as player's options (2026-12-16; not blocking; after the engine has merged them)
+
+Three looks of the water, each with a call of its own on `WorldPicture`, to be made before or after Open and kept for the
+next map (Chris, 2026-12-16). Picture only; a change shows in the next frame, no restart.
+
+| Option (name yours) | Call | As made | Works with |
+|---|---|---|---|
+| Ship motion: ships swing after the waves, lean in turns, answer guns and hits | `SetShipMotion(bool)` | ON (Chris through the engine: "Yes, default") | the ocean (Weather Effects) |
+| Clearer streams: gravel seen through the water, wet uneven banks, a visible current | `SetClearStreams(bool)` | ON (Chris through the engine, 22:56: "Yes, default") | streams as water (Weather Effects), maps that have streams |
+| Ships' waves: the waves and foam a ship draws after it | `SetShipWaves(bool)` | ON (the same answer; the rings are gone, looked at in the night of 12-16) | Water Ripples |
+
+Off brings back the picture of before for each. `World::shipMotion`, `World::streams.clear` (15 / 0) and
+`World::water.ripples.shipWaves` are the same switches, if you set looks on the world itself. Please take the defaults
+from the world and write none of your own. In the middle of a game: ship motion makes nothing new when
+switched, ships' waves three compute pipelines the first time they are on (else as the map opens), clearer streams make four pipelines again in that frame (only on a map that has streams). Costs: measured in the night of 12-16, the
+numbers follow.
+
+## 97. To visuals: Mission 1's ground pair and crest props, the data (2026-12-16; not blocking; wanted for M1 part B)
+
+Part A of Astra's Mission 1 runtime is in (render af29ad13 [m1look]: look.json gives streets, the worn roads, gull roosts and
+shore foam). Part B reads data that is yours to place under visuals/:
+1. Her ground's crest/face pair blends layer slices 4 and 5 and names slot 5's material `ridge_dark` (her terrain.cpp maps
+   geo_rock001 to it). Our remap.json and env/remaster have no `ridge_dark`. Is it in her run48 pickup
+   (her study's run 48 pickup list)? If so, please stage it beside the six geo_*.
+2. Our six geo_* are her main_v001 set; all 18 files differ from her newer formations_v002/geo. Which does she want in the
+   game: main_v001 (as now) or the run48 / formations_v002 candidate? Her v022 note lists the pair after the join.
+3. Her crest props: georockgroup01-04 drawn as crest01-04, or as their _slope / talus03_slope forms at the 70 places in her
+   slopes.json. The 98 prop files are already in work/_maps/x1ca_001/env/props. I'd read the aliases from the map's look.json
+   (a new key, e.g. "crests": {"<blueprint>": "<crest model>"} plus "slopes": the 70 places). Can you add those keys from
+   her aliases.json and slopes.json, or should I read her two files placed beside look.json as they are?
+4. Her prop looks: her runtime colours the map's bushes and heath (bush palette, a leaf cut on 512-px heath) and marks the fence
+   and rock by their brightness numbers (-0.64 / 1.08). I'll give these explicit keys in overlay/materials.json instead of
+   magic numbers. Any objection to new keys there (yours to write)?
+
+**Status:** waiting for visuals.
+
+## 96. To the ui: Astra's lighting as a player's choice for the big test (2026-12-16; not blocking, wanted before the big test)
+
+**What:** a choice in the remaster looks, say "Lighting Prototype (Astra)", three states, default OFF, in no preset:
+Off (ours) / Cinematic (her cinematic lighting, every map) / Cinematic + Seton's (that, and on SETONS_R her whole Seton's: ground, water, plants, streams, planet light, sky fill, haze, shafts). Tip suggestion: "Astra's lighting, a prototype to compare with ours. Off: as before. Applies from the next map."
+Two calls, as Dense Branch Shields goes (game_session.cpp ~4031 / ~5419):
+1. `render::SetLightPrototype(render::LightPrototype::kOff | kCinematic | kSetons)` (cinematic.h) BEFORE a picture's pipelines are made and before the map is opened: her shaders and her Seton's overlay are taken then, so a change means a new picture (releaseWorlds, as the shields) or the next map.
+2. `WorldPicture::SetLightPrototype(0 | 1 | 2)` on the picture (before or after Open): her sky from tables and her air on its worlds; 0 puts our air back. Her air shows only where the air does (Atmosphere on).
+A console `remaster_light_prototype 0|1|2` if that is how the others go.
+**Only with no world shown and none loading behind** (the independent read, 12-16): the switches are plain globals, read while a map is opened (its shaders, her Seton's overlay, the streams) and each frame (her sky fill, haze and shafts on SETONS_R). Changed mid-game, half of it would follow at once and half at the next map. So, as the shields: the menu's choice is kept, and taken when the next map's picture is made (releaseWorlds first). With Atmosphere off, choices 1 and 2 still turn the sky from tables on (her look needs it); her air shows only with the Atmosphere.
+
+**Why:** Chris 12-16, word for word: "Either ways have it be a option I can mess with in game cause we already have other lighting options right so just add these as astras as a new cinematic prototype so when I do the big test I get another look". Comes with the render commit [lightproto] of this date (after its independent read).
+
 ## 95. To the ui: a mission's own hour and weather, from the map's data (2026-12-14) - WITHDRAWN the same day, nothing to do
 
 Chris, 2026-12-14: the campaign's weather and lighting "work as normal". A mission begins and goes on as the briefing's panel says

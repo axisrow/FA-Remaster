@@ -207,6 +207,15 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
 - Wreck Poses (ours as an option, 2026-11-17; the renderer's `SetWreckPoses`, the engine's batch 173): a wreck keeps
   the pose its unit died in, as in the original (on, the default), or lies at rest (off); the Remastered tab's Units
   & Readability, `remaster_wreck_poses` (`docs/ui-options-layout.md` 8).
+- Legacy Campaign Look (2026-12-16, the renderer's [legacycampaign]): the campaign's maps in their original look
+  (units and effects stay remastered); off, the remaster, unless a player turns it on; from the next map; Ground &
+  Weather, `remaster_legacy_campaign` (`docs/ui-options-layout.md`, its section).
+- Lighting Prototype (Astra) (2026-12-16, the renderer's request 96): Off / Cinematic / Cinematic + Seton's Light, her
+  lighting to compare with ours in the big test; off unless chosen; from the next map; Sky & Light,
+  `remaster_light_prototype` (`docs/ui-options-layout.md`, its section).
+- Dense Branch Shields (Astra's, 2026-12-16; the renderer's [densebranch]): a hit shield's pattern as her dense
+  branches, the Cybran shields' own as the UEF's hex; ON by default (Chris 12-16), off the earlier pattern; from the next map; Effects & Battle,
+  `remaster_dense_shields` (`docs/ui-options-layout.md`, its section).
 - Land Mirrored in Water (ours as an option, 2026-11-17; the renderer's `SetStrongWaterMirror`): without ray tracing
   the water mirrors land and rocks strongly (on, the default: Chris's "Yes, default on"), or as before (off); the
   Remastered tab's Water, `remaster_land_mirror` (`docs/ui-options-layout.md` 8).
@@ -470,7 +479,9 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   cinematic camera shows, its blur going as the picture eases back.
   The renderer's looks from Chris's big test (2026-11-01), each on by default with the earlier look as Off, in no
   preset level, set on the world each frame (`WorldLooks`; `LookSettings` names the fields): Ocean Glitter
-  (`remaster_ocean_glitter`), Shore Soak (`remaster_shore_soak`), Shield Bending (`remaster_shield_bend`: Off,
+  (`remaster_ocean_glitter`), Clear Water (`remaster_clear_water`, since 2026-12-16; Off: the earlier water), Ship Motion, Clear Streams and
+  Ship Waves (`remaster_ship_motion`, `_clear_streams`, `_ship_waves`, since 2026-12-17; Off: as before them),
+  Shore Soak (`remaster_shore_soak`), Shield Bending (`remaster_shield_bend`: Off,
   Subtle by default, Full = the look of 2026-10-28), Unit Glow at Night (`remaster_unit_glow`, a slider 0..100,
   75 by default; 100 = the glow before the big test), Sharpen (`remaster_sharpen`, a slider, 50), Remastered
   Gateway (`remaster_gateway`), Ghost Look (`remaster_ghost_look`), Guide over Grass (`remaster_guide`), Cloak
@@ -572,8 +583,10 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   variant (`ui/data/hook/lua/mods.lua`). A replay played back with `MOHO64_FINGERPRINT` set writes that file, line for
   line as the recorded game's `.fp` (`--replay-out`). `--m28 original`:
   the original, without the variant. `--our-mods <folder>`: the folder holding `m28-variant`; without it, `mods`
-  beside the program and `../mods` (the source tree). A game in a window runs its simulation on the machine's cores
-  (`MOHO64_THREADS`, when set, decides; runs without a window keep 1).
+  beside the program and `../mods` (the source tree). A game in a window runs its simulation on eight threads, or
+  the machine's own number where it has fewer. Where the L3 caches differ in size, its main thread runs on the
+  processors of the largest, the others too if that one serves eight cores or more. `MOHO64_THREADS` sets the count,
+  `MOHO64_PLACE` the place (`src/core/placement.h`); runs without a window keep 1 thread.
 - The first beats behind the loading screen (ours, a host deviation; Chris, 2026-10-28, "move M28's work into the
   load", the engine's request in `docs/engine-answers.md`): a lobby's game without prebuilt units (`PrebuiltUnits` not
   "On") in a window runs beats 2..29 behind the loading screen, unpaced, their syncs given to the scripts in order when

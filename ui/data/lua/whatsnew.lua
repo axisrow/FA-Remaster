@@ -8,6 +8,14 @@
 local UIUtil = import("/lua/ui/uiutil.lua")
 
 Entries = {
+    { date = "2026-12-17", lines = {
+        "Ships move with the sea: they swing after the waves, lean in their turns and answer guns and hits, and draw waves and foam behind them. Streams are clear down to the gravel. Each has its own switch: Options > Remastered, under Water.",
+        "Fixed: the first game after an update could stand still for a minute or more as it opened. What it has to prepare is now made while the loading screen shows.",
+    } },
+    { date = "2026-12-16", lines = {
+        "Clearer water: shallows you can see through, with the waves' net of light on the bed. The earlier water is still there: Options > Remastered > Clear Water, Off.",
+        "Fixed: in full screen, a new game's view could slide to the top left until the mouse was first moved.",
+    } },
     { date = "2026-12-14", lines = {
         "Fixed: the game could crash in the second match played without closing the program in between.",
         "Selecting something else puts away an order's button or a building in your hand, as in the original. Before, clicks could go on giving orders and select nothing.",

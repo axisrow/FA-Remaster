@@ -72,6 +72,8 @@ inline constexpr int kStreamDepthSlot = 1;    // t1: the scene's depth (its samp
 inline constexpr int kStreamHeightsSlot = 2;  // t2: the map's heights (terrain.h, HeightTexture)
 inline constexpr int kStreamRipplesSlot = 3;  // t3: the water ribbon's ripple normals (its level's normal map)
 inline constexpr int kStreamFoamSlot = 4;     // t4: the white water ribbon's streaks (its level's albedo, in alpha)
+inline constexpr int kStreamAstraASlot = 5;   // t5: [setonsv123] her stream masks, RGBA (AstraSetons::streamA; only with her second part)
+inline constexpr int kStreamAstraBSlot = 6;   // t6: [setonsv123] and RG (AstraSetons::streamB)
 
 class StreamWater {
  public:
@@ -88,9 +90,15 @@ class StreamWater {
   // carrying a stream that ends just above the sea on into it. Without them nothing is carried on.
   float seaLevel = -1e9f;
   std::function<float(float, float)> groundHeight;
+  // [setonsastra] SETONS_R's streams reshaped in two places, and its sea outlet's pour carried on otherwise (stream_water.cpp,
+  // SetonsReshape and CarryOn), in Astra's SETONS_R:
+  bool astraMap = false;  // [setonsdefault] Astra's SETONS_R map look in this world (World::Open sets it; cinematic.h)
+  const struct AstraSetons* astraSetons = nullptr;  // [setonsv123] her look and masks (World::astraSetons; on() when read)
 
   // Its pipelines, made the first time they are wanted (World::Begin, each frame it is on): false when they cannot be.
-  bool Prepare();
+  // ([lookswap] `start`: at a frame's start, where what is drawn may change: `clear` switched in a game comes in there, its
+  // pipelines made beside those drawn on the device's own threads and taken when all are ready)
+  bool Prepare(bool start = true);
   // Into a pass that has the scene's colour ONLY (Post::BeginColorOnly), with the picture as it was before (`behind`, one
   // sample a pixel) and the scene's depth to read, the map's heights (R16, `heightUnit` world units at 1) and size; the
   // sun's and the lamps' shadow maps and the small lights bound as for the sea. `standing`: whether the prop of that key
@@ -106,6 +114,7 @@ class StreamWater {
   float depth = 0.32f;  // the deepest water, in the middle, as a share of the ribbon's half width
   float murk = 6.0f;    // how much each unit of that depth hides and colours of the bed, as that many units of the sea's water
   float flow = 1.0f;    // how fast it runs, times
+  int clear = 15;       // [clearstream] the clearer look, by its pieces (clear_stream.h: 15 all, 0 the streams of before; the viewer's --clear-stream)
   // A view for checking in place of the water (the viewer's --stream-water-view): 1 its depth (white deep), 2 its flow
   // (red its speed, green its white water, blue where it meets something), 0 off.
   int view = 0;
@@ -142,6 +151,9 @@ class StreamWater {
     float endS = 0, endHalf = 0;
     uint32_t startBank[2] = {0, 0};  // the upstream start's (its head)
     float startS = 0, startHalf = 0;
+    // [setonsv123] one of her baked meshes (ModelCache::AstraMeshes read it in place of ours: already reshaped, no first part's
+    // reshaping); `bakedMouth` her spring's water, whose pour CarryOn makes as she wrote it
+    bool baked = false, bakedMouth = false;
   };
   // [streamjoin] A water ribbon's cross-section in the world: its middle, its half width, how far downstream, how far from
   // its run's start and to its end, toward its bank at u = 1, the bed's depth share.
@@ -182,13 +194,26 @@ class StreamWater {
   void Outlet(const Ribbon& ribbon, const Mat4& world, std::vector<Vertex>* box, std::vector<uint32_t>* boxIndices) const;
   bool CarryOn(const Ribbon& ribbon, const Mat4& world, std::vector<Vertex>* vertices, std::vector<uint32_t>* indices, std::vector<Vertex>* plume,
                std::vector<uint32_t>* plumeIndices) const;
+  // [setonsastra] (Add, in Astra's SETONS_R: astraMap) a water ribbon's or white water's vertices, placed by `world`,
+  // reshaped where a private study of SETONS_R reshaped them (stream_water.cpp).
+  void SetonsReshape(const Ribbon* ribbon, const Mat4& world, std::vector<Vertex>& vertices) const;
   gfx::Device* device_;
   TextureCache* textures_;
   std::unordered_map<const Model*, Ribbon> ribbons_;
   std::vector<Placed> placed_;
+  struct Pipes {
+    gfx::Pipeline water, over, outlet, white;
+    bool v123 = false;
+  };
+  Pipes MakePipes(int withClear, std::string* why);
   gfx::Pipeline water_, over_, outlet_, white_;
+  Pipes beside_;             // [lookswap]
+  bool besideAsked_ = false;
+  int besideClear_ = 15, clearRefused_ = -1;
+  bool v123_ = false;  // [setonsv123] (Prepare: her second part's sites are in the pipelines: her masks bound)
   bool joined_ = false;  // (Join has been done for what is placed)
   bool tried_ = false;
+  int clearBuilt_ = 15;  // [clearstream] the pieces its pipelines were made with
 };
 
 }  // namespace render

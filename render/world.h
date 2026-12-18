@@ -79,12 +79,15 @@
 #include "seasons.h"  // [seasons]
 #include "snow_ground.h"  // [snowhitch] (SnowProp)
 #include "shadows.h"
+#include "ship_motion.h"
 #include "smoke.h"
 #include "stream_water.h"  // [stream]
 #include "sunlight.h"  // [sunlight]
 #include "sun_mask.h"  // [shadowmask]
 #include "surround.h"  // (surround)
 #include "terrain.h"
+#include "setons_astra_look.h"  // [setonsv123]
+#include "map_look.h"  // [m1look]
 #include "textures.h"
 #include "unit_wear.h"
 #include "view.h"
@@ -175,7 +178,26 @@ class World {
   // [whitecaps] Where a unit floating at `position` turned `orientation` is drawn on the lifted waves ([lift] BobAt; world.cpp).
   // [hulls] A ship (its place at the water's level itself, not a hover unit above it) sits a little down in the sea, as deep as
   // a hull of its beam draws (RideWaves' own comment); `rode`: the bob it rode, `sunk`: how far it was sunk (null: not told).
-  bool RideWaves(const Model* model, Vec3* position, Quat* orientation, Ocean::Bob* rode = nullptr, float* sunk = nullptr) const;
+  bool RideWaves(const Model* model, Vec3* position, Quat* orientation, Ocean::Bob* rode = nullptr, float* sunk = nullptr, uint32_t id = 0xffffffffu) const;
+  static void TiltTo(float slopeX, float slopeZ, Quat* orientation);
+  // [shipmotion] (ship_motion.h: Chris, 2026-12-16, "Ship motion and wakes") Ships with weight: each swings after the waves,
+  // leans in its turns, answers its own guns, hits and near misses, and rocks in the waves of others going by. In the
+  // picture alone, while the waves lift the sea; those RideWaves is told the `id` of. The default (Chris, 2026-12-16: "Yes,
+  // default"); off, they lie on the waves as they were (WorldPicture::SetShipMotion, viewer --no-ship-motion).
+  bool shipMotion = true;
+  ShipMotion shipsMotion;
+  void StepShips(const Frame& frame);  // (RideAhead's: the frame's ships moved on to its moment)
+  void PushShips(const Frame& frame);  // (AddFrame's: this frame's hits, near misses and shots, for the next step)
+  struct ShipKind {                    // a unit kind, by its blueprint
+    bool known = false, rides = false, hover = false;
+    std::vector<std::pair<std::string, float>> shells;  // its guns' shells (the projectile's path, lower case) and their damage
+  };
+  const ShipKind& ShipKindOf(uint32_t blueprint, const std::string& id);
+  std::vector<ShipKind> shipKinds_;
+  std::vector<ShipMotion::Ship> shipsNow_;
+  double shipsAt_ = -1;  // (the moment they were stepped to last)
+  std::unordered_map<uint32_t, uint32_t> shotsKicked_;       // shots whose push their ship has had, and the beat
+  std::unordered_map<std::string, float> shellHarm_;         // the damage of the shells fired so far, by the projectile's path
   // [bobahead] (the zoomed-out view, 2026-12-13: some 130 ships' sums, 1.2 ms one after another) The bobs RideWaves will ask
   // for in this frame, worked out on the pool before anything asks (Ocean::BobsAhead): the units' of a kind drawn before.
   void RideAhead(const Frame& frame);
@@ -416,11 +438,17 @@ class World {
   // see-through shimmer in its faction's shield colour, no lamps; false: as an ordinary unit, as before. stealthLook (ours: the
   // original shows nothing for radar stealth): the player's own and allied units hidden from radar (their stealth on, or in an
   // allied stealth field) drawn as ever, in a faint shimmering veil, so the player sees which are. Players' options.
+  // The veil belongs to the modern look: in the original look there is none, as in the original (Chris, 2026-12-17: "Yes, turn the
+  // stealth veil off in the original look"); the cloaked shimmer stays in both.
   bool cloakLook = true, stealthLook = true;
   // [violetveil] (Chris, 2026-12-06, shown the original's Cybran stealth effect, violet energy threads on the commanders, under our
   // cyan veil: "Yes, violet") a Cybran unit's stealth veil is that violet crackle, on every Cybran unit hidden from radar. false:
   // the pale cyan veil on all, as before (viewer --veil-cyan).
   bool violetVeil = true;
+  // [scathisstealth] (Chris, 2026-12-16: "Tone it down", "Keep it toned down") that veil's light on the Scathis (URL0401)
+  // alone: over our darker hull it adds as much now as over the original's model (1: as before, viewer --scathis-stealth).
+  // The veil is ours in both: the original draws nothing for radar stealth itself.
+  float scathisVeil = 0.84f;
   struct StealthField {  // [stealthlook] (a radar stealth field of the player's side, this frame)
     float x, z, radius;
   };
@@ -803,6 +831,17 @@ class World {
   // --- the parts, for hosts that add to a frame or read its numbers ---
   TextureCache textures;
   MapData map;
+  // [setonsdefault] Astra's SETONS_R map look in this world: setonsAstraMap (cinematic.h) and the map SETONS_R, taken at Open and
+  // handed to the parts whose shaders and meshes take it (a world opens one map; another map's world is drawn as before)
+  bool astraMap = false;
+  AstraSetons astraSetons;  // [setonsv123] her look's numbers and masks, read in Open on her SETONS_R (setons_astra_look.h)
+  // [legacycampaign] an original campaign map in its own look in this world (legacyCampaignLook, cinematic.h), taken at Open
+  bool legacyMap = false;
+  // [m1look] the map's look file in this world (look.json in the map's folder, map_look.h), read at Open after legacyMap (not
+  // in the campaign's own look): its streets, the road's look, the gulls' roosts and the shore foam; none there: all off
+  MapLook mapLook;
+  // (legacyCampaignLook as it was where the world was asked for: set by its maker, on that thread, before Open)
+  bool legacyCampaign = false;
   Terrain terrain;
   Water water;
   ModelCache models;
@@ -1838,7 +1877,7 @@ class World {
   gfx::Texture brackets_[4][4];
   bool haveBrackets_ = false;
   void LoadBrackets();
-  void AddBrackets(int kind, Vec3 position, const Quat& orientation, const StrategicIcons::Kind& unit, const Model* model);
+  void AddBrackets(int kind, Vec3 position, const Quat& orientation, const StrategicIcons::Kind& unit, const Model* model, bool inAir, uint32_t id);
   int lampUnits_ = 0, lampUnitsBefore_ = 0;  // units whose lamps were lit this frame, and the frame before
   FlatMap<uint32_t> lampSquares_;  // lamps lit this frame per small square of ground: beams, others
   // [nightlight] (steadyLamps) the lamps of this frame as AddLamps placed them, lit by FlushLamps once all are in; each
@@ -1946,6 +1985,7 @@ class World {
     Quat turn;
     Ocean::Bob rode;  // (how it rides the lifted waves: all 0, it does not)
     uint8_t wants = 0;
+    bool ship = false;  // [shipwaves] (a ship afloat, by its blueprint and the game's own place: it draws waves after it)
   };
   struct LampAsk {
     const Model* model = nullptr;

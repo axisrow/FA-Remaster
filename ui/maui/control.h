@@ -246,14 +246,16 @@ class UiManager {
   // over the minimap it is the minimap's place). Null: none yet, or it died (maui/worldview.cpp CursorView).
   Control* cursorView = nullptr;
   float mouseX = 0, mouseY = 0;            // where the mouse was last reported, in mouseHead's pixels
-  // [mousereported] (this fork) Whether this interface was told of the mouse at all. Until the first mouse event the two
-  // above are no place, though they read as the screen's corner: a view is not to act on them then (worldview.cpp,
-  // AdvanceCamera: the screen's edge moves nothing; maui/input.cpp sets this with the place).
-  bool mouseReported = false;
   // The head the mouse was last reported on (UiEvent::head): each head's frame is its own space from 0,0, so mouseX
   // and mouseY are that head's pixels. INFERRED (the original: one event mapper per head window, its own root frame
   // at [mapper+0x2c], 0x7a4ab2).
   int mouseHead = 0;
+  // The mouse was reported at all. Until then mouseX, mouseY (0,0) are no place: nothing is under the mouse and no
+  // screen's edge is reached (GitHub issue 19: a new game's view slid to the top left until the mouse was first moved).
+  // A window says where the pointer stands while the interface has heard no event of the mouse itself (PointerStands,
+  // input.h); mouseHeard: it has, and goes by the events from then on.
+  bool mouseKnown = false;
+  bool mouseHeard = false;
   int draggerRef = LUA_NOREF;              // the active dragger's script table (PostDragger), if any
   int draggerKey = 0;                      // the key code whose release ends it
   Control* engineDragger = nullptr;        // a control dragging by itself (an edit field's mouse selection)

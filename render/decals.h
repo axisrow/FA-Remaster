@@ -22,6 +22,7 @@
 #include "gfx.h"
 #include "hot_metal.h"
 #include "linalg.h"
+#include "map_look.h"  // [m1road]
 #include "tarmacs.h"  // [tarmac]
 #include "textures.h"
 #include "view.h"
@@ -83,6 +84,13 @@ class Decals {
   // [decalfade] Gives the decal `id` (LastAdded) a near cutoff (the map's nearCutoffLOD; 0: none): with fadeFraction
   // 0..1 it is then drawn only from that far on (above). As before (fadeFraction negative) it changes nothing.
   void SetNearCutoff(uint32_t id, float nearCutoff);
+  // [m1streets] Marks the decal `id` (LastAdded) as one of the map's streets (its look file's `streets`, World::Open): with
+  // `road` 2 or more it is drawn in the road's look.
+  void SetStreet(uint32_t id);
+  // [m1road] The streets' look from the map's look file (map_look.h; World::Open sets it before Init): with a level of 2 or
+  // more the decals' shaders are made with its block and the streets tell it their level (their glow, -level). Below
+  // that, every decal shader source is the same text as before.
+  MapLook::Road road;
   // The remastered effects look (World::effectsLook; set by the world each frame, so the map's own decals, laid
   // when it opens, stay the game's): a script's decal is read from the visuals track's own picture of it where it
   // has made one (/remastered, effect_files.h), and lit over the relief beside it where there is one (its
@@ -281,7 +289,14 @@ class Decals {
 
   // A mark for this frame only, drawn in its own colours whatever the light (the ring under a
   // selected unit). Forgotten after the next Draw.
-  void AddMark(gfx::Texture texture, Vec3 centre, float sizeX, float sizeZ, float heading);
+  // [seamarks] `ofUnit`: a unit's (its brackets). Where the ground under it is under water it is drawn after the water
+  // (the Draw with `overWater`): on the water's surface, or, about a unit under it, level with the unit. As the original's,
+  // which draws its brackets after the water, flat at the unit's own height (0x7f952e after 0x7f94cd; the water writes no
+  // depth). Laid on the ground alone, a ship in deep water had none, and one near a shore had them on the sea bed. `flyingUp`: a flying
+  // unit's, its own up: the mark lies in the unit's plane at its height, banking with it (DrawInAir), with water on the map or
+  // without.
+  void AddMark(gfx::Texture texture, Vec3 centre, float sizeX, float sizeZ, float heading, bool ofUnit = false, const Vec3* flyingUp = nullptr,
+               uint64_t name = 0, Vec3 place = {0, 0, 0});
   // The map's water: its depth picture and colour ramp (Terrain::WaterMap, WaterRamp) and the map's
   // size in world units. Pictures lying under water are then tinted as the ground there is.
   void SetWater(gfx::Texture waterMap, gfx::Texture waterRamp, float mapWidth, float mapHeight) {
@@ -317,7 +332,26 @@ class Decals {
   // target); `sceneDepth` is the scene's depth with the ground in it. `overWater`: the second
   // drawing, after the water: only the "Water Albedo" decals' parts that lie over water.
   void Draw(const View& view, const Camera& camera, gfx::Texture sceneDepth, double now, bool overWater = false);
-  bool AnyWater() const { return waterDecals_ > 0; }
+  void PrepareRide();  // [seamarks] its pipeline for the lifted waves ahead of the first mark there (World::Render's [prebuild])
+  bool AnyWater() const { return waterDecals_ > 0 || !seaMarks_.empty(); }
+  // [seamarks] The flying units' marks, after what the upscaler takes as the solid scene (Post::KeepOpaque): they move with
+  // their units over a ground that does not, which its mask then sees.
+  bool AnyInAir() const { return !airMarks_.empty(); }
+  // [markwhole] For the temporal upscaler, which brought a new bracket in over some thirty frames: TrackMarks (before the
+  // Draw on the ground) compares the units' marks with this view's frame before, by their `name` (AddMark: the unit's and the
+  // piece's, not 0) and the unit's `place` and heading; those that have just come, moved or gone are drawn by DrawChanged,
+  // very bright, into the picture its reactive mask compares with (Post::BeginKept), so that the mask sees their shape.
+  struct MarkSeen {  // (the frames it was first and last seen in as it lies)
+    uint64_t name;
+    uint32_t first, last;
+    float place[4];
+    uint32_t mark;  // (in MarksBefore::marks)
+  };
+  void TrackMarks();
+  void DrawChanged(const View& view, const Camera& camera, gfx::Texture sceneDepth, double now);
+  bool AnyChanged() const { return !changedMarks_.empty(); }
+  void PrepareAir();  // its pipeline ahead of the first one (World::PrepareAhead)
+  void DrawInAir(const View& view, const Camera& camera, gfx::Texture sceneDepth, double now);
 
   float glow = 2.5f;  // the modern look's brightness of a light on the ground (as Particles::glow)
   int drawn = 0;  // in the last Draw
@@ -332,6 +366,10 @@ class Decals {
     float seconds;
     bool normal = false;
     bool mark = false;
+    bool ofUnit = false, inAir = false;  // [seamarks] (a mark: a unit's; a flying one's, and its up)
+    Vec3 up{0, 1, 0};
+    uint64_t markName = 0;  // [markwhole] (AddMark)
+    Vec3 place{0, 0, 0};
     bool water = false;  // a "Water Albedo" decal
     uint32_t id = 0;     // (laid by Add: from 1)
     float snowAtBirth = 0;  // snowFallen_ when it was laid (see `snowLying`)
@@ -344,6 +382,7 @@ class Decals {
     bool original = false;  // [tarmac] laid by the original effects (`addingOriginal`)
     bool mapOwn = false;    // [tarmac] one of the map's own (laid before the first frame)
     float nearCutoff = 0;   // [decalfade] (SetNearCutoff)
+    bool street = false;    // [m1streets] (SetStreet)
     mutable double seenAt = -1e30;  // [settled] when a view last showed it (Show; seconds of the wall's clock, wall_)
     uint16_t name = 0xffff;         // [settled] a scar's picture's name among scarNames_ (KeepScars)
   };
@@ -383,6 +422,9 @@ class Decals {
   gfx::Pipeline pipeline_, lights_, normals_;
   gfx::Pipeline waterRide_;  // [whitecaps] (the pictures on the water riding the lifted waves: made the first time)
   bool rideTried_ = false;
+  bool Usable(gfx::Pipeline pipeline);  // [seamarks]
+  gfx::Pipeline air_;  // [seamarks] (the flying units' marks)
+  bool airTried_ = false;
   gfx::Pipeline hot_;  // (hot metal: a fresh mark's glow, added, its alpha left alone)
   gfx::Buffer cube_;
   gfx::Texture waterMap_, waterRamp_;
@@ -392,6 +434,23 @@ class Decals {
   std::vector<Decal> decals_;
   std::vector<Deposit> deposits_;
   std::vector<Decal> marks_;  // this frame's
+  std::vector<Decal> seaMarks_, airMarks_;  // [seamarks] those of them the Draw after the water draws too; the flying units'
+  bool airOnly_ = false;
+  std::vector<Decal> changedMarks_;  // [markwhole]
+  bool changedOnly_ = false;
+
+ public:
+  struct MarksBefore {  // [markwhole] a view's units' marks of its frame before (World::SwapView), by name
+    std::vector<MarkSeen> seen;
+    std::vector<Decal> marks;
+    uint32_t frame = 0;
+  };
+  void SwapView(MarksBefore& other) { std::swap(marksBefore_, other); }
+
+ private:
+  MarksBefore marksBefore_;
+  std::vector<MarkSeen> seenNow_;
+  std::vector<Decal> marksKept_;
   struct Visible {
     uint32_t texture, ramp, relief;
     int kind;  // drawn in this order: 0 pictures, 1 normal decals, 2 lights, 3 marks
@@ -422,6 +481,7 @@ class Decals {
   void Settle(Decal&& d);                          // (into its square; past mostSettled the oldest of all goes)
   void Unsettle(double now);                       // (settleScars turned off: all back among the others)
   // A decal as the shader draws it this frame, or false: not in view, beyond its cutoff, or not yet there.
+  bool SeaMark(const Decal& d) const;  // [seamarks]
   bool Show(const Decal& d, const View& view, double now, bool overWater, Visible* out);
   std::vector<Visible> settledVisible_;       // this frame's settled pictures, in the order they are laid
   std::vector<Visible> settledDents_;         // this frame's settled dents in view (drawn by Draw as before)
@@ -447,6 +507,8 @@ class Decals {
   std::vector<KeptScar> givenScars_;          // (GiveScars: laid by the next LaySettled)
   void LayGivenScars();
   bool SettledPipelines(bool snow);
+  // The decals' shader source (DecalSource) with [m1road] the streets' look put in where `road` asks for it.
+  std::string Source(bool relief, bool snow = false, bool ride = false, int settled = 0, bool inAir = false) const;
   void CameraConstants(const View& view, const Camera& camera, float* twenty) const;
   void SnowConstants(const float* cameraConstants, float* thirtyTwo) const;
   // [tarmac] the pads' names (Tarmacs::Key) and the material each is drawn in (-2: not looked up yet); this frame's pads

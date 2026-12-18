@@ -10,6 +10,8 @@
 #include <new>  // [bgload] (the beats begun afresh: SwapMap)
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <thread>
 
 #include "bg_load.h"  // [bgload]
@@ -28,6 +30,7 @@
 #include "window.h"
 #include "views.h"  // [views]
 #include "world.h"
+#include "cinematic.h"  // [lightproto] PutAstraAir
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -42,6 +45,21 @@
 #include "log_print.h"  // [logsink] (the last include: its printf / fprintf macros)
 
 namespace render {
+
+// [surroundcam] The ground drawn past the map's edge at a place (WorldPicture::SurroundGround). The surround is read only
+// once its read-ahead has been taken (World::TakeSurroundAhead), because until then the thread reading it owns it, and
+// only where its grid of heights reaches.
+static bool SurroundGroundOf(const World& w, float x, float z, float* y) {
+  if (x >= 0 && z >= 0 && x <= static_cast<float>(w.map.width) && z <= static_cast<float>(w.map.height)) return false;
+  if (!w.worldBeyond || !w.mapSurround || w.look != Look::Modern || w.surroundAhead_.valid() || !w.surround.Usable()) return false;
+  const float* origin = w.surround.Origin();
+  const float reach = static_cast<float>(w.surround.Samples() - 1) * w.surround.Step();
+  if (x < origin[0] || z < origin[1] || x > origin[0] + reach || z > origin[1] + reach) return false;
+  const float ground = w.surround.HeightAt(x, z);
+  if (!std::isfinite(ground)) return false;
+  *y = w.map.water.present ? std::max(ground, w.map.water.elevation) : ground;
+  return true;
+}
 
 struct WorldPicture::Impl {
   const moho::Vfs* vfs = nullptr;
@@ -126,12 +144,26 @@ struct WorldPicture::Impl {
   // (the world's own switches left as they are), else off or on
   int atmosphere = -1, softShadows = -1, rayTracing = -1, weatherEffects = -1, groundDetail = -1, frameGeneration = -1;
   int hiddenOutlines = -1;             // SetHiddenOutlines (-1: the world's own, on)
+  int lightPrototype = -1;             // [lightproto] SetLightPrototype (-1: the world's own sky and air left alone)
+  int shipMotion = -1;                 // [shipmotion] SetShipMotion (-1: the world's own, on)
+  int clearStreams = -1;               // [clearstream] SetClearStreams (-1: the streams' own)
+  int shipWaves = -1;                  // [shipwaves] SetShipWaves (-1: the ripples' own)
   // [bgload] the bundles' values as set now, and set on a world (also on one being opened behind on its own thread: BeginMap)
   struct Bundles {
     int atmosphere, softShadows, rayTracing, weatherEffects, groundDetail, frameGeneration, hiddenOutlines;
     bool rayReflections;
+    int lightPrototype;  // [lightproto]
+    int shipMotion = -1;  // [shipmotion]
+    int clearStreams = -1;  // [clearstream]
+    int shipWaves = -1;  // [shipwaves]
   };
-  Bundles BundlesNow() const { return {atmosphere, softShadows, rayTracing, weatherEffects, groundDetail, frameGeneration, hiddenOutlines, rayReflections}; }
+  Bundles BundlesNow() const {
+    Bundles b{atmosphere, softShadows, rayTracing, weatherEffects, groundDetail, frameGeneration, hiddenOutlines, rayReflections, lightPrototype};
+    b.shipMotion = shipMotion;      // [shipmotion]
+    b.clearStreams = clearStreams;  // [clearstream]
+    b.shipWaves = shipWaves;        // [shipwaves]
+    return b;
+  }
   bool holdLooks = false;  // [ui 39] HoldLooks
   void ApplyBundles() {  // (onto the world, where there is one; [ui 39] not while they are held for the next map)
     if (world && !holdLooks) ApplyBundlesTo(*world, BundlesNow());
@@ -141,8 +173,12 @@ struct WorldPicture::Impl {
     if (b.atmosphere >= 0) w.lightShafts = w.driftingShadows = b.atmosphere > 0;  // [sunlight] (proposed: with the atmosphere)
     if (b.softShadows >= 0) w.softShadows = w.contactShadows = b.softShadows > 0;
     // [shadowmask] (the sun's shadow on the ground worked out once a visible pixel, its search shared in 2 x 2 pixels:
-    // with the soft shadows, which it makes cheaper: -0.9..2.2 ms of the card at 4K, the same picture but for the penumbra's noise)
-    if (b.softShadows >= 0) w.shadowMask = w.sunMask.shareSearch = b.softShadows > 0;
+    // with the soft shadows, which it makes cheaper: from near -1.3 ms of the card at 4K, the same picture but for the penumbra's noise)
+    // (MOHO64_SUN_MASK=0 in the environment: without it, each surface works the sun's shadow out itself, as every game did until
+    // 2026-12-17; from near -1.3 ms of the card at 4K, from far next to nothing)
+    static const char* const sunMaskSaid = getenv("MOHO64_SUN_MASK");
+    static const bool sunMaskOn = !sunMaskSaid || std::strcmp(sunMaskSaid, "0") != 0;
+    if (b.softShadows >= 0) w.shadowMask = w.sunMask.shareSearch = b.softShadows > 0 && sunMaskOn;
     if (b.softShadows >= 0) w.halfOcclusion = b.softShadows > 0;  // [step2b] (the AO and contact shadows at half size)
     if (b.rayTracing >= 0) w.bounceLight = w.rayLightShadows = b.rayTracing > 0;
     w.rayReflections = b.rayReflections;
@@ -165,6 +201,19 @@ struct WorldPicture::Impl {
     if (b.weatherEffects >= 0) w.water.ocean.foamPatches = b.weatherEffects > 0 ? 1.0f : 0.0f;
     if (b.frameGeneration >= 0) w.frameGeneration = b.frameGeneration > 0;
     if (b.hiddenOutlines >= 0) w.hiddenOutlines = b.hiddenOutlines > 0;
+    if (b.shipMotion >= 0) w.shipMotion = b.shipMotion > 0;  // [shipmotion]
+    if (b.clearStreams >= 0) w.streams.clear = b.clearStreams > 0 ? 15 : 0;  // [clearstream]
+    if (b.shipWaves >= 0) w.water.ripples.shipWaves = b.shipWaves > 0;  // [shipwaves]
+    // [lightproto] Astra's lighting prototype (cinematic.h): hers, the sky from tables (as the viewer's --cinematic) and her
+    // air, which shows where the air does (the Atmosphere); ours (0), the air as made. (After the atmosphere's bundle above.)
+    if (b.lightPrototype > 0) {
+      w.skyTables = true;
+      PutAstraAir(&w.air);
+    } else if (b.lightPrototype == 0) {
+      static const Air made(nullptr);  // (never opened: its settings as made, nothing of the card's)
+      w.air.dust = made.dust, w.air.thinsOver = made.thinsOver, w.air.skyInAir = made.skyInAir, w.air.sunInAir = made.sunInAir;
+      w.air.sunForward = made.sunForward, w.air.pointsInAir = made.pointsInAir, w.air.lampsInAir = made.lampsInAir;
+    }
   }
   Lens lens;                           // SetLens (cinecam)
   int textureDetail = 0;               // SetTextureDetail
@@ -404,6 +453,7 @@ struct WorldPicture::Impl {
   bool mapOverlay = true;  // [lift] (SetMapOverlay)
   bool planetWeather = true;  // [planetair] (SetPlanetWeather)
   bool freeClock = false;     // [freeclock]
+  bool cameraOverSurround = false;  // [surroundcam] (SetCameraOverSurround)
   std::function<void(World&, double)> play;  // [deathtest] SetPlay
   // [lift] What the host gives and is given is always the simulation's world; here it is brought to the drawn one and back.
   // A camera goes up with what it looks at (a free one, whose target is only a point ahead, with its own place) and stays
@@ -411,7 +461,16 @@ struct WorldPicture::Impl {
   Camera Lifted(Camera c) const {
     if (!world || !world->lift.On()) return c;
     const Vec3 eye = c.Eye();
+    // [surroundcam] A camera that looks at the surround stands on the surround's ground already, and that ground holds the
+    // raise of the map's edge: it is not raised again. One over the map with its eye past the edge goes up with the raised
+    // ground it looks at, never down; the ground under its eye is not the map's, so the rule for the eye below is left out.
+    float past = 0;
+    if (cameraOverSurround && !c.cinematic && SurroundGroundOf(*world, c.target.x, c.target.z, &past)) return c;
     float up = world->lift.At(c.cinematic ? eye : c.target);
+    if (cameraOverSurround && !c.cinematic && SurroundGroundOf(*world, eye.x, eye.z, &past)) {
+      c.target.y += std::max(up, 0.0f);
+      return c;
+    }
     const float over = eye.y - SimGround(eye.x, eye.z);
     if (over > 0) up = std::max(up, world->GroundHeight(eye.x, eye.z) + std::min(over, 2.0f) - eye.y);
     c.target.y += up;
@@ -458,6 +517,21 @@ struct WorldPicture::Impl {
   void ServiceLoads(double budgetMs);     // [bgload] (between frames)
   void LetGo(std::unique_ptr<World> old, std::unique_ptr<LoadingDevice> oldDevice);
   void ForgetWorld(bool keepGame = false);  // (the picture's own of the world shown, begun afresh for another; [devicelost] keepGame: the same game's on another world)
+  // [takewarm] (WarmShown) the world shown being warmed: by which camera, hour and weather; what it has taken so far
+  struct ShownWarming {
+    bool on = false;
+    Camera camera;
+    float day = -1;
+    bool weather = false;
+    double began = 0;
+    bool recorded = false;  // (a frame recorded, its pipelines being made: WarmShownReplay makes it)
+    int width = 0, height = 0;  // (its size)
+    WorldPicture::WarmNumbers numbers;
+  } shownWarming;
+  void WarmShownFrame();                  // [takewarm] (one frame of it recorded, or made, between frames)
+  void WarmShownReplay(bool warming);
+  void EndShownWarming(bool worldGoes);
+  void GiveSettings(World& w) const;      // (the picture's own settings a world is drawn with: PrepareWorld, WarmShownFrame)
   void WarmFrame(Load& l);                // (the map opened behind drawn once unseen: MapReady waits for it)
   void AskWarm(Load& l);                  // [warmtarget] (the frames' thread: a warm frame asked of the loading thread)
   static void WarmBehind(Load& l, bool withBeat = false);  // [warmtarget] (the loading thread: the warm frames asked for, recorded)
@@ -619,6 +693,7 @@ bool WorldPicture::Open(const moho::Vfs* vfs, const std::string& mapPath, std::s
   m.world->season = m.season;  // [seasons] (taken in as the map opens)
   m.world->mapOverlay = m.mapOverlay;
   m.world->planetWeather = m.planetWeather;
+  m.world->legacyCampaign = legacyCampaignLook;  // [legacycampaign]
   Impl::ApplyBundlesTo(*m.world, m.BundlesNow());  // (the lighting options, as set before Open; held or not)
   if (!m.world->Open(mapPath, World::Options{}, error)) return false;
   m.frames.SetSightGrid(static_cast<float>(m.world->map.width), static_cast<float>(m.world->map.height));
@@ -642,13 +717,14 @@ bool WorldPicture::BeginMap(const std::string& mapPath, std::function<void(World
   Impl::Load* l = load.get();
   // (all of it on the loading thread, the world's making too: its parts' making took half a second on the frames' thread;
   // `before` there as well; the picture's settings as they are now)
-  l->thread = std::thread([l, vfs = m.vfs, detail = m.textureDetail, season = m.season, overlay = m.mapOverlay, bundles = m.BundlesNow(), before = std::move(before)] {
+  l->thread = std::thread([l, vfs = m.vfs, detail = m.textureDetail, season = m.season, overlay = m.mapOverlay, legacy = legacyCampaignLook, bundles = m.BundlesNow(), before = std::move(before)] {
     gRayShadersHere = l->rays ? 1 : 0;
     l->world = std::make_unique<World>(l->device.get(), vfs);
     World& w = *l->world;
     w.textures.detail = detail;
     w.season = season;
     w.mapOverlay = overlay;
+    w.legacyCampaign = legacy;  // [legacycampaign] (as it was when the map was begun)
     Impl::ApplyBundlesTo(w, bundles);  // (the lighting options, as set when it was begun)
     if (before) before(w);
     std::string error;
@@ -704,6 +780,7 @@ bool WorldPicture::SwapMap() {
     m.device->EndFrame(nullptr, false);
     m.prepared = false;
   }
+  m.EndShownWarming(true);  // [takewarm]
   std::unique_ptr<Impl::Load> load = std::move(m.load);
   load->thread.join();
   if (load->session.joinable()) load->session.join();  // [session] (done: MapReady)
@@ -761,6 +838,7 @@ bool WorldPicture::RestartMap() {
     m.device->EndFrame(nullptr, false);
     m.prepared = false;
   }
+  m.EndShownWarming(false);  // [takewarm]
   m.world->RestartGame();
   m.ForgetWorld();
   m.sessionArmies.reset();  // (a game read by a swap that GameStarted has not taken: not the new game's)
@@ -770,6 +848,26 @@ bool WorldPicture::RestartMap() {
   }
   return true;
 }
+
+// [takewarm] (world_picture.h)
+void WorldPicture::WarmShown(const Camera& camera, float startHour, bool weather) {
+  Impl& m = *impl_;
+  if (!m.Lost()) m.EndShownWarming(false);
+  m.shownWarming = {};
+  if (!m.world || !m.worldDevice || m.Lost()) return;
+  m.shownWarming.camera = camera;
+  m.shownWarming.day = startHour;
+  m.shownWarming.weather = weather;
+  m.shownWarming.began = SteadySeconds();
+  m.shownWarming.on = true;
+}
+bool WorldPicture::ShownWarm() const {
+  const Impl& m = *impl_;
+  if (m.Lost()) return true;  // (nothing of it can go on)
+  if (m.shownWarming.on) return false;
+  return m.shownWarming.numbers.frames == 0 || m.device->BackgroundPipelinesWaiting() == 0;  // (as MapReady: after the 8th frame some may still be made)
+}
+WorldPicture::WarmNumbers WorldPicture::LastWarmNumbers() const { return impl_->shownWarming.numbers; }
 
 // --- [devicelost] the graphics device lost, and made again (world_picture.h) ---
 
@@ -888,12 +986,19 @@ void WorldPicture::Impl::LetGoForRecovery() {
   m.photo.drawn.clear();
   m.photoFrame = false;
   m.prepared = false;  // (a frame LifeBarAnchors began: gone with the device)
+  m.EndShownWarming(true);  // [takewarm]
   r.kept = std::make_shared<World::Kept>();
   r.hadWorld = m.world && m.world->HaveMap() && !m.shownPath.empty();
   r.tick = static_cast<uint32_t>(std::max(m.lastTick, 0.0));
   if (r.hadWorld) m.world->Keep(r.kept.get(), r.tick);
   r.path = m.shownPath;
   r.before = m.shownBefore;
+  // [legacycampaign] the shown world opened again in the look it was opened in, not legacyCampaignLook as it is now (set
+  // meanwhile for the next map: BeginMap reads it, and `before` runs after that)
+  if (r.hadWorld) r.before = [legacy = m.world->legacyCampaign, was = m.shownBefore](World& w) {
+    w.legacyCampaign = legacy;
+    if (was) was(w);
+  };
   Impl::Recovery::Behind& behind = r.behind;
   if (m.load) {
     behind.on = true;
@@ -1312,6 +1417,84 @@ void WorldPicture::Impl::WarmFrame(Load& l) {
   l.warmCv.notify_all();
 }
 
+// [takewarm] The world shown drawn unseen (WarmShown), between frames, as a map opened behind is: first recorded (here: the
+// world is this thread's; what it makes for the first time made, its pipelines asked for in the background), then, once
+// the device has made those, made from the recording in a frame of its own (WarmShownReplay), so that nothing of it is left
+// out: some of what is drawn is drawn once only and read ever after (where the plants stand, the ground's kinds). Warm once
+// a frame asked for none and found all made, at most 8 (as a map opened behind).
+void WorldPicture::Impl::WarmShownFrame() {
+  ShownWarming& s = shownWarming;
+  if (s.recorded) {
+    WarmShownReplay(true);
+    return;
+  }
+  HitchLog::Scope noted("a warm frame of the world shown, recorded");  // [hitches]
+  const double t0 = SteadySeconds();
+  s.width = device->Width(), s.height = device->Height();
+  if (!world || !worldDevice || !device->SetPhotoWindow(s.width, s.height)) {  // (it cannot be: shown unwarmed)
+    s.on = false;
+    return;
+  }
+  device->SetPhotoWindow(0, 0);  // (made, and kept for the frame that shows the recording: as AskWarm)
+  World& w = *world;
+  GiveSettings(w);
+  // (the hour and the weather of the world as they were put back: they are the frames' shown)
+  const float was[7] = {w.timeOfDay, w.cloudCover, w.rain, w.snow, w.fog, w.wet, w.snowLying};
+  const bool autoWas = w.weatherAuto, photoWas = w.photo;
+  if (s.day >= 0) w.timeOfDay = s.day, w.weatherAuto = s.weather;
+  const World::Picking picking = w.KeepPicking();  // (what the host asks of the last frame shown is still answered by that one)
+  worldDevice->BeginRecording(true);
+  w.photo = true;
+  w.Begin(Lifted(s.camera), s.width, s.height, static_cast<float>(lastTick * 0.1), lastTick * 0.1);
+  w.Render();
+  worldDevice->EndRecording();
+  w.RestorePicking(picking);
+  w.photo = photoWas;
+  w.timeOfDay = was[0], w.cloudCover = was[1], w.rain = was[2], w.snow = was[3], w.fog = was[4], w.wet = was[5], w.snowLying = was[6];
+  w.weatherAuto = autoWas;
+  w.cameraCut = true;  // (its next frame shown keeps nothing of these)
+  s.recorded = true;
+  s.numbers.longestMs = std::max(s.numbers.longestMs, (SteadySeconds() - t0) * 1000.0);
+}
+
+// The frame recorded, made. `warming` false: ended early (a world about to be shown or started over), its pipelines waited for.
+void WorldPicture::Impl::WarmShownReplay(bool warming) {
+  ShownWarming& s = shownWarming;
+  if (!s.recorded) return;
+  s.recorded = false;
+  const double t0 = SteadySeconds();
+  if (!world || !worldDevice) return;
+  if (prepared) {  // (a frame LifeBarAnchors began for the next Draw: ended unseen; that Draw prepares its own)
+    device->EndFrame(nullptr, false);
+    prepared = false;
+  }
+  device->SetPhotoWindow(s.width, s.height);  // (where it cannot: into the window's own picture, not presented; never dropped)
+  worldDevice->SetWarming(warming);
+  const float clear[4] = {0.05f, 0.06f, 0.08f, 1};
+  device->BeginFrame(clear);
+  worldDevice->Replay();
+  device->EndFrame(nullptr, false);
+  worldDevice->SetWarming(false);
+  int asked = 0, notMade = 0;
+  worldDevice->TakeWarmth(&asked, &notMade);
+  ++s.numbers.frames;
+  const bool warm = !warming || (asked == 0 && notMade == 0) || s.numbers.frames >= 8;
+  device->SetPhotoWindow(warm ? -1 : 0, warm ? -1 : 0);  // (its picture let go of after the last)
+  depthIsWindow = false;  // (the scene's depth there is this frame's)
+  s.numbers.longestMs = std::max(s.numbers.longestMs, (SteadySeconds() - t0) * 1000.0);
+  s.numbers.seconds = SteadySeconds() - s.began;
+  if (warm) s.on = false;
+}
+
+// Ended before it was warm: what was recorded made first (RestartMap: the world goes on), or let go of with its world.
+void WorldPicture::Impl::EndShownWarming(bool worldGoes) {
+  ShownWarming& s = shownWarming;
+  if (s.recorded && !worldGoes && !device->Lost()) WarmShownReplay(false);
+  if (s.recorded && worldDevice) worldDevice->DropRecording();
+  if (s.on && device && !device->Lost()) device->SetPhotoWindow(-1, -1);
+  s.recorded = s.on = false;
+}
+
 // The picture's own of the world shown, begun afresh for another (SwapMap).
 void WorldPicture::Impl::ForgetWorld(bool keepGame) {
   // [views] (the views' own pictures and what they kept of their frames are the world before's: let go of while it is
@@ -1369,6 +1552,7 @@ void WorldPicture::Impl::LetGo(std::unique_ptr<World> old, std::unique_ptr<Loadi
 // for at most `budgetMs` (negative: all there is now); a map not wanted, let go of once it is open; a world gone, what it
 // left on the device let go of, and then its device.
 void WorldPicture::Impl::ServiceLoads(double budgetMs) {
+  if (shownWarming.on && !photo.on && !prepared && budgetMs >= 0 && device->BackgroundPipelinesWaiting() == 0) WarmShownFrame();  // [takewarm]
   if (!load && cancelled.empty() && going.empty()) return;
   HitchLog::Scope noted("what a map opening behind (or a world going) asked of the frames' thread");  // [hitches]
   const bool unbounded = budgetMs < 0;
@@ -1865,27 +2049,32 @@ void WorldPicture::TakeStats(float endMs) {
   s.cardBytes = static_cast<long long>(m.device->MemoryInUse());
 }
 
+void WorldPicture::Impl::GiveSettings(World& w) const {
+  w.focusArmy = focusArmy > 0 ? focusArmy - 1 : -1;
+  w.alliedArmies = allies;
+  w.lifeBarsOnEnemies = lifeBarsOnEnemies;
+  w.pauseMarksOnAllies = alliesPauseMarks;  // [pausemark2]
+  w.wrecksOnceSeen = wrecksOnceSeen;
+  w.wreckPoses = wreckPoses;  // [wreckpose]
+  w.water.strongMirror = strongWaterMirror;  // [seamirror]
+  w.particles.keepOnCard = particlesKept;  // [keepdefault]
+  w.effectsLook = remasteredEffects ? World::EffectsLook::Remastered : World::EffectsLook::Original;
+  w.effectsQuality = effectsQuality;
+  w.upscale = upscale;
+  w.temporalUpscale = temporalUpscale;
+  w.lens = lens;
+}
+
 void WorldPicture::PrepareWorld(const Camera& camera, int width, int height, double tick) {
   Impl& m = *impl_;
   const auto t0 = std::chrono::steady_clock::now();
+  if (m.worldShown && m.shownWarming.recorded && !m.photoFrame) m.WarmShownReplay(false);  // [takewarm] (drawn before it was warm: what was recorded first)
   if (!m.photoFrame) m.shownCamera = camera, m.shownCameraKnown = true;  // [devicelost] (RecoverDevice warms the world made anew by it)
   // (photomode: a photo's frame is drawn at its own size into the device's photo window; the window keeps its size)
   if (!m.photoFrame && (m.device->Width() != width || m.device->Height() != height)) m.device->Resize(width, height);
   if (m.simArmyColors.empty()) m.simArmyColors = m.frames.ArmyColors();
   m.armyColors = m.armyColorsOverride.empty() ? m.simArmyColors : m.armyColorsOverride;
-  m.world->focusArmy = m.focusArmy > 0 ? m.focusArmy - 1 : -1;
-  m.world->alliedArmies = m.allies;
-  m.world->lifeBarsOnEnemies = m.lifeBarsOnEnemies;
-  m.world->pauseMarksOnAllies = m.alliesPauseMarks;  // [pausemark2]
-  m.world->wrecksOnceSeen = m.wrecksOnceSeen;
-  m.world->wreckPoses = m.wreckPoses;  // [wreckpose]
-  m.world->water.strongMirror = m.strongWaterMirror;  // [seamirror]
-  m.world->particles.keepOnCard = m.particlesKept;  // [keepdefault]
-  m.world->effectsLook = m.remasteredEffects ? World::EffectsLook::Remastered : World::EffectsLook::Original;
-  m.world->effectsQuality = m.effectsQuality;
-  m.world->upscale = m.upscale;
-  m.world->temporalUpscale = m.temporalUpscale;
-  m.world->lens = m.lens;
+  m.GiveSettings(*m.world);
   // the hour and the weather, by the game's clock
   if (m.dayStart >= 0) {
     const double hours = m.dayLength > 0 ? static_cast<double>(m.dayStart) + tick * 0.1 / static_cast<double>(m.dayLength) * 24.0 : static_cast<double>(m.dayStart);
@@ -2119,6 +2308,26 @@ bool WorldPicture::FrameGenerationOn() const { return impl_->world && impl_->wor
 
 void WorldPicture::SetHiddenOutlines(bool on) {
   impl_->hiddenOutlines = on;
+  impl_->ApplyBundles();
+}
+
+void WorldPicture::SetShipMotion(bool on) {  // [shipmotion]
+  impl_->shipMotion = on;
+  impl_->ApplyBundles();
+}
+
+void WorldPicture::SetClearStreams(bool on) {  // [clearstream]
+  impl_->clearStreams = on;
+  impl_->ApplyBundles();
+}
+
+void WorldPicture::SetShipWaves(bool on) {  // [shipwaves]
+  impl_->shipWaves = on;
+  impl_->ApplyBundles();
+}
+
+void WorldPicture::SetLightPrototype(int which) {  // [lightproto]
+  impl_->lightPrototype = std::clamp(which, 0, 2);
   impl_->ApplyBundles();
 }
 
@@ -2362,6 +2571,10 @@ void WorldPicture::SetTextureDetail(int drop) { impl_->textureDetail = std::clam
 // [seasons] (kept for the next Open; the open map keeps the season it took)
 void WorldPicture::SetMapOverlay(bool on) { impl_->mapOverlay = on; }
 void WorldPicture::SetFreeClock(bool on) { impl_->freeClock = on; }  // [freeclock]
+void WorldPicture::SetCameraOverSurround(bool on) { impl_->cameraOverSurround = on; }  // [surroundcam]
+bool WorldPicture::SurroundGround(float x, float z, float* y) const {  // [surroundcam]
+  return impl_->world && SurroundGroundOf(*impl_->world, x, z, y);
+}
 void WorldPicture::SetPlay(std::function<void(World&, double)> play) { impl_->play = std::move(play); }  // [deathtest]
 void WorldPicture::SetPlanetWeather(bool on) {  // [planetair]
   impl_->planetWeather = on;
@@ -2560,6 +2773,7 @@ const std::vector<uint32_t>& WorldPicture::DrawMinimap(int width, int height, bo
     m.mapHour = hourNow;
     m.mapWeather = weatherNow;
     std::copy(w.playable, w.playable + 4, m.mapRect);
+    if (m.shownWarming.recorded) m.WarmShownReplay(false);  // [takewarm] (the world drawn here before it was warm: what was recorded first)
     // the ground: from so far above with so narrow a view that it is as good as a map (of the part
     // that can be played now, when only a part can)
     const float mw = static_cast<float>(w.map.width), mh = static_cast<float>(w.map.height);
@@ -2856,6 +3070,7 @@ bool WorldPicture::TakePhoto(const Camera& camera, int width, int height, double
     m.device->EndFrame(nullptr, false);
     m.prepared = false;
   }
+  if (m.shownWarming.recorded) m.WarmShownReplay(false);  // [takewarm] (the world drawn here before it was warm: what was recorded first)
   int by = supersample;
   PhotoSize(&width, &height, &by);
   const int drawnWidth = width * by, drawnHeight = height * by;
@@ -3094,6 +3309,7 @@ bool WorldPicture::StartPhoto(const Camera& given, int width, int height, double
     m.device->EndFrame(nullptr, false);
     m.prepared = false;
   }
+  if (m.shownWarming.recorded) m.WarmShownReplay(false);  // [takewarm] (as TakePhoto)
   // the plan: one picture where it fits the card's memory (photofix2: as much of it as the card has free now), else tiles
   const double perPixel = 48.0 + 12.0 * static_cast<double>(gSceneSamples);
   const double budget = PhotoBudgetNow(m.device.get(), perPixel, &p.cardFree);
@@ -3555,7 +3771,7 @@ void WorldPicture::DrawViews(int width, int height) {
     // (nothing of the view before bound, as at a frame's start: what reads a slot before this view binds it - the sky's
     // view from the eye, the shadow maps, the light in the air - would read the view before's, and the view look other
     // than its camera drawn alone)
-    for (int slot = 0; slot < 44; ++slot) m.device->SetTexture(slot, {});
+    for (int slot = 0; slot < gfx::kTextureSlots; ++slot) m.device->SetTexture(slot, {});
     for (int slot = 0; slot < 16; ++slot) m.device->SetStorage(slot, {});
     m.device->SetScene(kRaySceneSlot, {});
     m.device->SetViewWindow(s.color, s.depth);

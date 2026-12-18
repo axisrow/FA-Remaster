@@ -205,6 +205,25 @@ class WorldPicture {
   // LifeBarAnchors began is ended unseen), and not while Beat may be running; a map being opened behind is left as it is,
   // with the session handed to it. False, nothing done: no world, or a photo is being made.
   bool RestartMap();
+  // [takewarm] Before RestartMap on a world that goes on into another game with other looks (the menu's flight's map taken
+  // over by a game): the world shown drawn unseen with its looks as they are now, as a map opened behind is (BeginMap's warm
+  // frames), so that what the new looks make for the first time is made while the host still shows its loading screen: the
+  // pipelines on the device's own threads, several at once, none waited for. Without it the game's first frame made them one
+  // after the other (97 s of one frame, 2026-12-17, the first start after a change to the water's shader: the flight has no
+  // Weather Effects, the game had). The host gives the game's looks to the picture and its world first, then calls this with
+  // the game's first camera, day and weather (as SetLoadCamera and SetLoadDayAndWeather; startHour below 0: the picture's
+  // own), goes on calling DrawToWindow with the world not shown (SetWorldShown), and calls RestartMap once ShownWarm.
+  // Ended early by RestartMap (which waits for the pipelines of a frame already recorded), by SwapMap, or by a lost device.
+  // The world's hour and weather stay as they are. Nothing to do (ShownWarm at once): no world, or one that Open opened
+  // itself, which has no way to draw without waiting for its pipelines.
+  void WarmShown(const Camera& camera, float startHour, bool weather);
+  bool ShownWarm() const;
+  // (the last WarmShown's: seconds until it was warm, its frames and the longest of them in ms)
+  struct WarmNumbers {
+    double seconds = 0, longestMs = 0;
+    int frames = 0;
+  };
+  WarmNumbers LastWarmNumbers() const;
   // [ui 39] While on, the lighting bundles' Set* calls (SetAtmosphere, SetSoftShadows, SetRayTracing, SetRayReflections,
   // SetWeatherEffects, SetGroundDetail, SetFrameGeneration, SetHiddenOutlines) are kept for the next map and not laid on
   // the world shown: give a game's looks with it on, then BeginMap, so that the map opens and is warmed with them (its
@@ -488,6 +507,19 @@ class WorldPicture {
   // strategic icons from afar. ON at first (Chris, 2026-10-17: readability); the modern look's (the original look has
   // none). A player's option, set before or after Open. Cost at 1440p: docs/render-lighting.md, item 15.
   void SetHiddenOutlines(bool on);
+  // [lightproto] Astra's lighting prototype on this picture's worlds (0 ours, 1 her cinematic, 2 that and her Seton's;
+  // cinematic.h's LightPrototype): her sky from tables and her air, or ours. Her shaders and her Seton's map are not this:
+  // render::SetLightPrototype(the same) before the picture is made and before the map is opened. Set before or after Open.
+  void SetLightPrototype(int which);
+  // [shipmotion] Ships with weight (World::shipMotion): they swing after the waves, lean in turns, answer guns and hits. In the
+  // picture alone, with the ocean (SetWeatherEffects). On as at first. Set before or after Open, kept for the next map.
+  void SetShipMotion(bool on);
+  // [clearstream] The streams' clearer look (StreamWater::clear), where a map has streams. On as at first. Set before or after
+  // Open; changed in a game, the streams' shaders are made anew in the next frame.
+  void SetClearStreams(bool on);
+  // [shipwaves] The waves and foam ships draw after them (Ripples::shipWaves), with the water's ripples. On as at first. Set
+  // before or after Open.
+  void SetShipWaves(bool on);
   // After Open (of any picture, the menu's too): whether this device has ray tracing (Direct3D 12 with DXR 1.1,
   // Vulkan with ray queries; never on the Mac), for greying SetRayTracing out where it would do nothing.
   bool RayTracingSupported() const;
@@ -629,6 +661,13 @@ class WorldPicture {
   // [freeclock] A host without a simulation (the map tool): the moment shown is the `tick` given and not held to the beats
   // known, so that water, wind and weather go on. Off at first.
   void SetFreeClock(bool on);
+  // [surroundcam] A host whose camera may stand over the map's surround (the map tool, which places it on the surround's
+  // ground there with SurroundGround): such a camera is not raised a second time by the lifted world ([lift]), whose raise
+  // of the map's edge the surround's ground already holds. Off at first, so the game's camera is drawn as before.
+  void SetCameraOverSurround(bool on);
+  // [surroundcam] The height of the ground drawn past the map's edge at a place (world units; the water's surface where
+  // that is higher). False inside the map, and where the surround is not drawn, not read in yet or does not reach.
+  bool SurroundGround(float x, float z, float* y) const;
   // [deathtest] Called in every frame of the world's (a photo's too) once it has begun, with the moment shown in seconds: the map tool
   // plays a unit's death there. None: an empty one.
   void SetPlay(std::function<void(World& world, double seconds)> play);

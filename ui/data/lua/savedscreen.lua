@@ -1,33 +1,33 @@
 -- FA Remastered, this fork: what the player saw on the screen is in a saved game too, and comes back after a load.
--- The engine's savedgame.lua keeps the camera and the control groups and leaves the rest ("Lost and not needed: the
--- current selection, as in the original", docs/ui-saveload.md). This file adds to its `state` by its Collect: the units
--- selected, the command mode and the build mode, the construction panel's tabs and scroll, the panels as they were
--- (collapsed or shown) and the idle list that was open, the map split with the right view's camera, the game's own camera
--- positions (its keys 1 to 9), the reason a recall cannot be asked for, the reclaim labels, the interface hidden, the
--- game's speed, the chat window with its log, and the music (the battle or the peace, the track that played and the place
--- in it: hook/lua/UserMusic.lua); and puts them back by its Restore.
+-- The engine's savedgame.lua keeps the cameras, the control groups, the map split, the camera spots and positions, the
+-- reason a recall cannot be asked for and the music (since the parent's 25b15876), and leaves the rest ("Lost and not
+-- needed: the current selection, as in the original", docs/ui-saveload.md). This file adds to its `state` by its Collect:
+-- the units selected, the command mode and the build mode, the construction panel's tabs and scroll, the panels as they
+-- were (collapsed or shown) and the idle list that was open, the reclaim labels, the interface hidden, the game's speed,
+-- and the chat window with its log; and puts them back by its Restore.
 -- Not kept: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the load); what
--- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the
--- objectives' and the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
+-- belongs to the pointer (the unit card under it, the ghost of a building being placed, a button's glow); the objectives' and
+-- the transmissions' logs, kept where no other file reaches; and, with the interface hidden at the
 -- save, which of the panels under it were collapsed (the game keeps no such state then either) and the minimap's
 -- state, which cannot be read then: the preference stratview holds it, and a load makes the minimap by it.
 --
 -- The restore is one step, taken after the interface's opening animations (gamemain.lua's InitialAnimations, ending in
 -- HideGameUI('off')): while the interface is hidden a new selection builds no orders and no construction panel
--- (OnSelectionChanged), and those animations show every panel and the whole interface. The map split comes first (it
--- clears the selection), then the chat window (it may take the keyboard focus, which ends the build mode), the
--- selection, and after it what a new selection rebuilds or ends: the command mode, the build mode, the panel's tabs;
--- then each panel as it was, the minimap, the idle list, the interface hidden, the speed. The end of those animations
--- is the first frame at which the interface is no longer hidden (gamemain.lua's gameUIHidden): the game's HideGameUI('off')
--- sets that first and shows every panel in the same call. Where the interface is not hidden for its opening (a
--- campaign's), all is put back at once. Every step is on its own: one that fails says so in the log and the others go on.
+-- (OnSelectionChanged), and those animations show every panel and the whole interface. The chat window comes first (it may
+-- take the keyboard focus, which ends the build mode), then the selection, and after it what a new selection rebuilds or
+-- ends: the command mode, the build mode, the panel's tabs; then each panel as it was, the minimap, the idle list, the
+-- interface hidden, the speed. The end of those animations is the first frame at which the interface is no longer hidden
+-- (gamemain.lua's gameUIHidden): the game's HideGameUI('off') sets that first and shows every panel in the same call.
+-- Where the interface is not hidden for its opening (a campaign's), all is put back at once. Every step is on its own: one
+-- that fails says so in the log and the others go on.
 --
--- The camera is the engine's own to put back (savedgame.lua: as the screen is made and at its first frame), and nothing
--- moves it until the interface is shown: the view stays locked, as the game locked it, until then (hook/lua/ui/game/worldview.lua),
--- where the game unlocks it at its first frame, with the interface still hidden under the loading picture (a pointer at
--- the edge of a full screen slid the camera away, some 400 units of the map, before anything was seen). From then on the
--- keys and the clicks work at once. A pointer the interface was not told of yet (a mouse that has not moved since the
--- load) moves nothing at any time: so the engine's own rule is, in maui/worldview.cpp (UiManager::mouseReported).
+-- The camera is the engine's own to put back (savedgame.lua), and nothing moves it until the interface is shown: the
+-- view stays locked, as the game locked it, until then (hook/lua/ui/game/worldview.lua), where the game unlocks it at
+-- its first frame, with the interface still hidden under the loading picture. From then on the keys and the clicks work
+-- at once. The pointer nobody reported is the parent's own rule now (6765493a: UiManager::mouseKnown, and a live window
+-- tells a new interface where the pointer stands, PointerStands): it moved nothing here. What stays is a pointer that
+-- does stand at the edge of a full screen when a game loads: the window says so at once, and the view, unlocked under
+-- the loading picture, slid the camera away, some 400 units of the map, before anything was seen.
 
 local Game = '/lua/ui/game/'
 
@@ -59,15 +59,6 @@ local function taken(what, fn)
         return nil
     end
     return value
-end
-
--- A camera's settings as a save keeps them (their Focus is a vector, which no save keeps), and such a place as settings
--- again for RestoreSettings.
-local function Place(settings)
-    return { x = settings.Focus.x, y = settings.Focus.y, z = settings.Focus.z, zoom = settings.Zoom, heading = settings.Heading, pitch = settings.Pitch }
-end
-local function Settings(place)
-    return { Focus = Vector(place.x, place.y, place.z), Zoom = place.zoom, Heading = place.heading, Pitch = place.pitch }
 end
 
 function Collect(state)
@@ -126,23 +117,6 @@ function Collect(state)
     -- (not under a hidden interface: its window is taken in then, and GetMinimapState gives false whatever the player
     -- chose; put back as false, it switched the minimap off after the load. The preference stratview holds its state)
     if not screen.uiHidden then screen.minimap = taken('the minimap', function() return of('minimap').GetMinimapState() end) end
-    taken('the split map', function() screen.split = of('borders').mapSplitState or nil end)
-    -- (in a split map the right view has a camera of its own, WorldCamera2: the engine's savedgame.lua keeps the main view's)
-    taken("the right view's camera", function()
-        local camera = screen.split and GetCamera('WorldCamera2')
-        if camera then screen.camera2 = Place(camera:SaveSettings()) end
-    end)
-    -- (the game's own camera positions, its keys 1 to 9: /lua/usercamera.lua keeps them in its module, which a load makes anew)
-    taken("the camera's positions", function()
-        local kept = {}
-        for id, settings in import('/lua/usercamera.lua').StoredCameraSettings or {} do kept[tostring(id)] = Place(settings) end
-        screen.cameraPositions = next(kept) and kept or nil
-    end)
-    -- (why a recall cannot be asked for: the simulation tells the interface once, at the game's start, recall.lua)
-    taken("the recall's reason", function()
-        local reason = import(Game .. 'diplomacy.lua').GetCannotRequestRecallReason()
-        if reason then screen.recall = reason end
-    end)
     taken('the reclaim labels', function() screen.reclaim = import(Game .. 'worldview.lua').viewLeft.ShowingReclaim or nil end)
     screen.speed = taken("the game's speed", GetGameSpeed)
     taken('the chat', function()
@@ -150,7 +124,6 @@ function Collect(state)
         local chat = { open = model.WindowVisible() or nil, pinned = model.Pinned() or nil, to = model.Recipient(), log = Plain(model.History(), {}, 0) }
         if chat.open or chat.pinned or (chat.log and next(chat.log)) then screen.chat = chat end
     end)
-    taken('the music', function() screen.music = import('/lua/UserMusic.lua').RemasterSavedMusic() end)
     state.screen = next(screen) and screen or nil
 end
 
@@ -163,10 +136,6 @@ end
 -- The screen put back once the interface is shown (the top of the file).
 local function PutBack(saved)
     local function of(name) return import(Game .. name .. '.lua') end
-    if saved.split and not of('borders').mapSplitState then put('the split map', function() of('borders').SplitMapGroup(true, true) end) end
-    if saved.camera2 and of('borders').mapSplitState then  -- (after the split, which makes the right view's camera anew)
-        put("the right view's camera", function() GetCamera('WorldCamera2'):RestoreSettings(Settings(saved.camera2)) end)
-    end
     if saved.reclaim then put('the reclaim labels', function() of('reclaim').ShowReclaim(true) end) end
     local chat = saved.chat
     if chat then
@@ -237,20 +206,11 @@ local function PutBack(saved)
     end
     if saved.uiHidden then put('the interface hidden', function() of('gamemain').HideGameUI('on') end) end
     if saved.speed then put("the game's speed", function() if GetGameSpeed() ~= saved.speed then SetGameSpeed(saved.speed) end end) end
-    if saved.cameraPositions then
-        put("the camera's positions", function()
-            local stored = import('/lua/usercamera.lua').StoredCameraSettings
-            for id, place in saved.cameraPositions do stored[tonumber(id)] = Settings(place) end
-        end)
-    end
-    if saved.recall then put("the recall's reason", function() import(Game .. 'diplomacy.lua').SetCannotRequestRecallReason(saved.recall) end) end
 end
 
 -- The screen read again 1.5 seconds after it is put back (Collect into a clean table) and compared with what the save
--- kept, the music left out: its notices are counted as the game goes, so a battle saved reads another number a few
--- seconds on though the music is as it was saved (read right after the restore by ui/tests/saved_screen.lua). Every
--- difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines: none where
--- all is as it was saved).
+-- kept: every difference a line in the log. For a script: `Checked` (the reading is over) and `Differences` (its lines:
+-- none where all is as it was saved).
 Checked, Differences = false, {}
 
 local function compare(was, now, path, out)
@@ -267,20 +227,13 @@ local function compare(was, now, path, out)
     end
 end
 
--- `screen` without the music (the top of this): the reading compares both sides so.
-local function withoutMusic(screen)
-    local out = {}
-    for key, value in screen or {} do if key ~= 'music' then out[key] = value end end
-    return out
-end
-
 local function Check(saved)
     ForkThread(function()
         WaitSeconds(1.5)
         local now = {}
         put('the screen read again', function() Collect(now) end)
         local out = {}
-        compare(withoutMusic(saved), withoutMusic(now.screen), 'screen', out)
+        compare(saved, now.screen or {}, 'screen', out)
         for _, line in out do WARN("moho64ui: a loaded game's screen, not as it was saved: " .. line) end
         Checked, Differences = true, out
     end)
@@ -289,8 +242,6 @@ end
 -- saved: what Collect put into the save's `state.screen`; nothing for a save that has none.
 function Restore(saved)
     if not saved then return end
-    -- (the music first: the game's first frame starts the peace music, and is to find what was saved)
-    put('the music', function() import('/lua/UserMusic.lua').RemasterRestoreMusic(saved.music) end)
     local gamemain = import(Game .. 'gamemain.lua')
     if not gamemain.gameUIHidden then  -- (an opening that does not hide the interface: all at once)
         put("a loaded game's screen", function() PutBack(saved) end)

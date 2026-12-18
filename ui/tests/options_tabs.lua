@@ -1,6 +1,6 @@
 -- The Options dialog with our Remastered tab (Chris, 2026-11-08; docs/ui-options-layout.md): five tab buttons narrowed
 -- to fit the panel (ui/data/hook/lua/ui/dialogs/options.lua), the chosen one's lit picture as wide, each label inside
--- its button; the Remastered tab's 62 rows; the Remastered Preset setting its looks on that page (Sharpen and Shore
+-- its button; the Remastered tab's 69 rows; the Remastered Preset setting its looks on that page (Sharpen and Shore
 -- Soak too: a slider and a toggle) and showing Custom once one of them is changed by hand, "Go to Section" scrolling to
 -- a header, Video's "Show" button choosing the Remastered tab, a hover on one of our titles showing its tip; OK saving
 -- what the preset set. In the front end:
@@ -115,7 +115,7 @@ ForkThread(function()
     local row, grid = Row('remaster_goto_section')
     local lines = nil
     if grid then _, lines = grid:GetScrollValues('Vert') end
-    check("62 rows on the page", lines, 62)
+    check("69 rows on the page", lines, 69)
     -- the two rows of 2026-11-14 (Chris's test of 11-13): Allies' Pause Marks (off at first since his test of 12-03:
     -- "should default off with on as an option"; on: the original's way) and Head Lamp Colour (Team at first: his "is
     -- best"); the program's settings follow the console as the rows' set does
@@ -158,6 +158,29 @@ ForkThread(function()
     check("switched off: the earlier mirror", moho64ui_Looks().strongWaterMirror, false)
     ConExecute("remaster_land_mirror 1")
     check("and on again", moho64ui_Looks().strongWaterMirror, true)
+    -- Dense Branch Shields (2026-12-16, Astra's pattern, the renderer's [densebranch]): on at first (Chris 12-16: the
+    -- Cybran shields' own pattern, as the UEF's hex); the console switches the program's setting (from the next map)
+    check("Dense Branch Shields on at first", moho64ui_Looks().denseShields, true)
+    ConExecute("remaster_dense_shields 0")
+    check("switched off: the earlier pattern", moho64ui_Looks().denseShields, false)
+    ConExecute("remaster_dense_shields 1")
+    check("and on again", moho64ui_Looks().denseShields, true)
+    -- Lighting Prototype (Astra) (2026-12-16, the renderer's request 96): off at first; cinematic, Seton's and off by name
+    -- and by number reach the program (the picture takes it from the next map)
+    check("Lighting Prototype off at first", moho64ui_Looks().lightPrototype, 0)
+    ConExecute("remaster_light_prototype cinematic")
+    check("Cinematic", moho64ui_Looks().lightPrototype, 1)
+    ConExecute("remaster_light_prototype 2")
+    check("Cinematic + Seton's Light", moho64ui_Looks().lightPrototype, 2)
+    ConExecute("remaster_light_prototype off")
+    check("and off again", moho64ui_Looks().lightPrototype, 0)
+    -- Legacy Campaign Look (2026-12-16, the renderer's [legacycampaign]; Chris: the remaster the default, legacy by hand):
+    -- off at first; the console switches the program's setting (each map takes it as it is begun)
+    check("Legacy Campaign Look off at first", moho64ui_Looks().legacyCampaign, false)
+    ConExecute("remaster_legacy_campaign 1")
+    check("switched on", moho64ui_Looks().legacyCampaign, true)
+    ConExecute("remaster_legacy_campaign 0")
+    check("and off again", moho64ui_Looks().legacyCampaign, false)
     -- and Vapour Contrails (Chris, 2026-11-20: "Yes add the option for contrails"; on: the look since render 74a8c0c7)
     check("Vapour Contrails on at first", moho64ui_Looks().contrailVapour, true)
     ConExecute("remaster_contrail_vapour 0")
@@ -230,7 +253,7 @@ ForkThread(function()
     Choose('remaster_goto_section', 8)
     local _, _, vmin, vmax = grid:GetScrollValues('Vert')
     local picture = Index(items, function(item) return item.type == 'header' and item.title == "Picture & Camera" end)
-    check("the last, Picture & Camera: scrolled to the end, its header in view", vmax == 62 and picture > vmin and picture <= vmax, true)
+    check("the last, Picture & Camera: scrolled to the end, its header in view", vmax == 69 and picture > vmin and picture <= vmax, true)
 
     -- Video: the game's own rows, then our header and the Show button, which chooses the Remastered tab
     Button(buttons, 'video'):OnClick()

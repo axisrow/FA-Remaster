@@ -1,8 +1,8 @@
 // Direct3D 12 backend of gfx.h.
 //
 // How it is put together:
-//  - One root signature for every pipeline: four root constant-buffer views (b0..b3), one table of 44
-//    textures (t0..t43) and the fixed samplers.
+//  - One root signature for every pipeline: four root constant-buffer views (b0..b3), one table of 46
+//    textures (t0..t45) and the fixed samplers.
 //  - Per back buffer ("frame slot"): a command allocator, a ring of upload pages for this frame's
 //    constants and dynamic buffers, a share of the shader-visible descriptor heap, and the list of
 //    resources destroyed while it was recorded. All of it is reused when the slot comes round again,
@@ -84,7 +84,7 @@ class Com {
 };
 
 constexpr int kFrames = 3;
-constexpr int kTexSlots = 44;
+constexpr int kTexSlots = kTextureSlots;  // (gfx.h)
 constexpr int kCbSlots = 4;
 constexpr uint32_t kMaxTextures = 16384;       // CPU-side descriptors, one per texture (slot 0: the null texture)
 constexpr uint32_t kRingDescriptors = kFrames * kTexSlots * 4096;  // shader-visible, split between the frame slots
@@ -484,6 +484,7 @@ class D3D12Device final : public Device {
   std::vector<ID3D12CommandList*> order_;
   int parallel_ = 0;  // recorders handed out by BeginParallel (0: none)
   std::atomic<uint32_t> parallelDescriptors_{0};
+  uint32_t parallelStart_ = 0;  // [ringwrap] (where they begin: before it, the frame's own list's)
   std::mutex parallelMutex_;  // (a pipeline not made yet that a recorder sets: made under it)
   std::atomic<bool> warnedParallel_{false};
   ID3D12GraphicsCommandList* afterList_ = nullptr;  // (the frame's own list after the section under way, made ready)
@@ -4384,12 +4385,15 @@ D3D12_GPU_DESCRIPTOR_HANDLE D3D12Device::RecorderTable(int index, const TableKey
     at = it->second;
   } else {
     uint32_t used = parallelDescriptors_.fetch_add(kTexSlots);
-    if (used + kTexSlots > share) {  // (the share is full: as the device's own, from its start again)
+    if (used + kTexSlots > share) {  // (the share is full: from its start again, over the frame's first sets)
       if (!warnedParallel_.exchange(true)) {
         fprintf(stderr, "render: Direct3D 12: more than %u texture sets in one frame\n", share / kTexSlots);
         render::Mark("Direct3D 12: descriptors of texture sets in a frame", share + kTexSlots, share);
       }
-      used = 0;
+      // [ringwrap] (one after another over the recorders' own first sets: not all in one place, where one set's textures were
+      // those of all that came after, and not over what the frame's list took before them, its storage tables among it)
+      const uint32_t places = parallelStart_ < share ? (share - parallelStart_) / kTexSlots : 0;
+      used = places ? parallelStart_ + (used - parallelStart_) / kTexSlots % places * kTexSlots : (used - parallelStart_) / kTexSlots % (share / kTexSlots) * kTexSlots;
     }
     at = base + used;
     for (int i = 0; i < kTexSlots; ++i) {
@@ -4480,6 +4484,7 @@ bool D3D12Device::BeginParallel(int count) {
   afterList_ = lists[count];
   afterList4_ = lists4[count];
   parallelDescriptors_.store(f.descriptorsUsed);
+  parallelStart_ = f.descriptorsUsed;
   parallel_ = count;
   return true;
 }

@@ -72,25 +72,7 @@ int ToHandle(lua_State* L, int idx) {
 int Play(lua_State* L, bool prepareOnly, bool duck = false) {
   std::string bank, cue;
   sound::SoundSystem* s = System(L);
-  // [soundwave] (this fork) A sound's table may name one wave of its cue ("Wave": the wave bank's name, '#' and the
-  // wave's number, as moho64ui_SoundOf and moho64ui_SoundInfo name it) and where to begin it ("At", seconds): then that
-  // wave is played from there, and the cue's own pick is not made. A loaded game's music (ui/data/hook/lua/UserMusic.lua).
-  std::string wave;
-  float at = 0;
-  if (lua_istable(L, 1)) {
-    lua_pushstring(L, "Wave"), lua_rawget(L, 1);
-    if (lua_isstring(L, -1)) wave = lua_tostring(L, -1);
-    lua_pop(L, 1);
-    if (!wave.empty()) {
-      lua_pushstring(L, "At"), lua_rawget(L, 1);
-      if (lua_isnumber(L, -1)) at = static_cast<float>(lua_tonumber(L, -1));
-      lua_pop(L, 1);
-    }
-  }
-  sound::SoundSystem* asked = nullptr;
-  if (s && !wave.empty() && ReadParams(L, 1, &bank, &cue)) asked = s, s = nullptr;
   int handle = s && ReadParams(L, 1, &bank, &cue) ? s->Play(bank, cue, prepareOnly) : 0;
-  if (asked) handle = asked->PlayWave(bank, cue, wave, at, prepareOnly), s = asked;
   if (handle && duck) s->Duck(handle);
   if (handle) PushHandle(L, handle);
   else lua_pushnil(L);
@@ -215,19 +197,6 @@ int l_SoundInfo(lua_State* L) {
   lua_rawset(L, -3);
   return 1;
 }
-// [soundwave] (this fork) moho64ui_SoundOf(handle) -> wave, at, of: the wave a playing cue plays ("Music#7"), how far
-// into it it is and how long it is, in seconds; nothing once the cue is over or for what is not a sound's handle. With
-// "Wave" and "At" in a sound's table (PlaySound): a loaded game's music goes on where it was saved.
-int l_SoundOf(lua_State* L) {
-  sound::SoundSystem* s = System(L);
-  std::string wave;
-  float at = 0, of = 0;
-  if (!s || !s->Where(ToHandle(L, 1), &wave, &at, &of)) return 0;
-  lua_pushstring(L, wave.c_str());
-  lua_pushnumber(L, at);
-  lua_pushnumber(L, of);
-  return 3;
-}
 // moho64ui_SoundBanks([onThread]) -> {onThread = whether waves are touched on the sound system's
 // thread, mapped = wave banks mapped, mappedMB = their files' megabytes, streamed = those streamed,
 // readWhole = those read whole (a file that could not be mapped), touchedMB / touchedHereMB = the
@@ -298,6 +267,29 @@ int l_SoundPlace(lua_State* L) {
   lua_pushnumber(L, right);
   return 2;
 }
+// moho64ui_SoundWhere(handle) -> wave, seconds: what a sound plays ("Music#3") and how far in it is; nothing when it
+// plays no more or is being stopped. moho64ui_PlaySoundFrom(params, wave, seconds) -> a handle as PlaySound's: the cue
+// with that wave from there on (a saved game's music: ui/data/hook/lua/UserMusic.lua).
+int l_SoundWhere(lua_State* L) {
+  std::string wave;
+  double seconds = 0;
+  sound::SoundSystem* s = System(L);
+  if (!s || !s->Where(ToHandle(L, 1), &wave, &seconds)) return 0;
+  lua_pushstring(L, wave.c_str());
+  lua_pushnumber(L, static_cast<lua_Number>(seconds));
+  return 2;
+}
+int l_PlaySoundFrom(lua_State* L) {
+  std::string bank, cue;
+  const std::string wave = luaL_checkstring(L, 2);
+  const double seconds = luaL_checknumber(L, 3);
+  sound::SoundSystem* s = System(L);
+  const int handle = s && ReadParams(L, 1, &bank, &cue) ? s->PlayFrom(bank, cue, wave, seconds) : 0;
+  if (!handle) return 0;
+  PushHandle(L, handle);
+  return 1;
+}
+
 // moho64ui_SoundCategory(name) -> {limit = sounds of it at a time (255: none), replace = whether a new sound takes
 // the oldest one's place when it is full (else it is not played), behaviour = the file's own number for that,
 // sounds = how many of its sounds sound or wait now, voices = how many voices those are}; nil: no such category
@@ -468,13 +460,14 @@ void RegisterSoundBindings(lua_State* L) {
   SetGlobal(L, "DisableWorldSounds", l_DisableWorldSounds);
   SetGlobal(L, "EnableWorldSounds", l_EnableWorldSounds);
   lua_register(L, "moho64ui_SoundInfo", l_SoundInfo);
+  lua_register(L, "moho64ui_SoundWhere", l_SoundWhere);
+  lua_register(L, "moho64ui_PlaySoundFrom", l_PlaySoundFrom);
   lua_register(L, "moho64ui_SoundBanks", l_SoundBanks);
   lua_register(L, "moho64ui_SoundBanksRead", l_SoundBanksRead);
   lua_register(L, "moho64ui_SoundRemastered", l_SoundRemastered);
   lua_register(L, "moho64ui_SoundListener", l_SoundListener);
   lua_register(L, "moho64ui_SoundAt", l_SoundAt);
   lua_register(L, "moho64ui_SoundVoices", l_SoundVoices);
-  lua_register(L, "moho64ui_SoundOf", l_SoundOf);  // [soundwave] (this fork)
   lua_register(L, "moho64ui_SoundCategory", l_SoundCategory);
   lua_register(L, "moho64ui_SoundPlace", l_SoundPlace);
   lua_register(L, "moho64ui_SoundMix", l_SoundMix);

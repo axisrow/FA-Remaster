@@ -8,8 +8,10 @@ meets no conflict. The four changes that make the program build and run on a Mac
 flag only where the target is x86-64; operator new and delete not replaced on Apple; and a character a face has
 not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file,
 the launcher, one line of the README, the lines that make a saved game work on a Mac (below), the lines that bring
-the screen back after a load (below), the lines by which the view moves for no pointer it was not told of (below), and
-the lines by which a sound is asked for one wave at one place (below).
+the screen back after a load (below), and the lines that keep a loaded game's view locked until its interface is
+shown (below). What this fork had mended on its own for a day — the pointer nobody reported (his issue 19), the
+music, the other cameras, the camera spots and the recall's reason after a load (his issue 20) — the author mended
+his way on 17 December 2026, and the fork took his at its sync of 18 December 2026.
 
 ## What ran on a Mac
 
@@ -137,26 +139,26 @@ the first: that is how long Rosetta takes to start a program.
 
 ## The screen after a load
 
-The engine's saved game keeps the camera and the control groups and leaves the rest of the screen (`docs/ui-saveload.md`:
-"Lost and not needed: the current selection, as in the original"). This fork keeps the screen too. `ui/data/lua/savedscreen.lua`
-is this fork's own file; the engine's `ui/data/lua/savedgame.lua` has two lines added, each calling it inside a `pcall`, so
-that neither a save nor a load can be broken by it.
+The engine's saved game keeps the cameras, the control groups, the map split, the camera spots and positions, the reason
+a recall cannot be asked for and the music — the author's own since his `25b15876`, after his issue 20 — and leaves the
+rest of the screen (`docs/ui-saveload.md`: "Lost and not needed: the current selection, as in the original"). This fork
+keeps the screen too. `ui/data/lua/savedscreen.lua` is this fork's own file; the engine's `ui/data/lua/savedgame.lua` has two
+lines added, each calling it inside a `pcall`, so that neither a save nor a load can be broken by it.
 
 What comes back after a load: the units selected; the command mode with its data (a build order chosen, and the like) and
 the build mode; the construction panel's view (the build view, the attached units or the enhancements), its tab and its
 scroll; every panel as it was, collapsed or shown (the menu bar, the multi-function panel, the economy panel, the score
-panel, the avatars, the control groups, the objectives); the minimap; the idle list that was open; the split map with its
-right view's camera; the game's own camera positions (its keys 1 to 9); the reason a recall cannot be asked for; the
-reclaim labels; the interface hidden; the game's speed; the chat window with its recipient, its pin and its log; and the
-music, the battle's or the peace's, with the track that played and the place in it.
+panel, the avatars, the control groups, the objectives); the minimap; the idle list that was open; the reclaim labels;
+the interface hidden; the game's speed; and the chat window with its recipient, its pin and its log. (The cameras with
+the split screen's, the camera spots, the recall's reason and the music, the track that played and the place in it, come
+back by the engine's own `savedgame.lua`: the parent's.)
 
 What does not come back: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the
 load); what belongs to the pointer (the unit card under it, the ghost of a building being placed); the objectives' and the
-transmissions' logs; the sounds that were playing, a cue heard once or a voice line; and, with
-the interface hidden at the save, which of the panels under it were collapsed (the game
-keeps no such state then either). The minimap is not put into such a save either: under a hidden interface its window is
-taken in and its state reads as off whatever the player chose; the preference `stratview` holds it, and the loaded game
-makes the minimap by it.
+transmissions' logs; the sounds that were playing, a cue heard once or a voice line; and, with the interface hidden at
+the save, which of the panels under it were collapsed (the game keeps no such state then either). The minimap is not put
+into such a save either: under a hidden interface its window is taken in and its state reads as off whatever the
+player chose; the preference `stratview` holds it, and the loaded game makes the minimap by it.
 
 All of it is put back at the end of the interface's opening animations: the first frame at which the interface is no longer
 hidden after the load (the game's `HideGameUI('off')` sets its flag first and shows every panel in that call). While the
@@ -171,55 +173,54 @@ the screen's edge, so in a full screen the camera slid away at about 120 units o
 save), all of it unseen ([the author's issue 19](https://github.com/invictus-1/FA-Remaster/issues/19)). Two rules mend it,
 each where its cause is:
 
-- *A pointer the interface was not told of moves nothing* — the engine's rule, in lines of this fork added to the parent's
-  files and marked `[mousereported]`, none taken away: `ui/maui/control.h` has `UiManager::mouseReported`, false until
-  `MouseMove` or `MouseButton` (`ui/maui/input.cpp`) tells the interface of the pointer, and `AdvanceCamera`
-  (`ui/maui/worldview.cpp`) takes back what the screen's edge added while that is so. The flag `edgeScroll` is the window's
-  own and is not touched.
-- *A loaded game answers no input until its interface is shown* — the game's own lock, kept. The game locks the view as it
-  makes the screen (`gamemain.lua`: `CreateUI`; `worldview.lua`'s `LockInput` stops every input, the keys with the pointer,
-  and hides the cursor) and unlocks it at its first frame (`OnFirstUpdate`), 3.5 seconds before anything can be seen.
-  `ui/data/hook/lua/ui/game/worldview.lua`, a hook of this fork, keeps that unlocking for a game whose screen is restored:
-  `savedscreen.lua` asks for it (`RemasterKeepLockedUntilShown`) and ends it as the interface is shown
-  (`RemasterUnlockInputNow`), when what the game asked for meanwhile is answered and nothing it did not ask for. So a
-  pointer lying at an edge under the loading picture, told of or not, moves nothing there; from the showing on the keys
-  and the clicks work at once.
+- *A pointer the interface was not told of moves nothing* — the author's own rule since his `6765493a`: `UiManager::mouseKnown`
+  and `mouseHeard` (`ui/maui/control.h`), false until a mouse event, and every reader of the pointer's place asks it (the edge
+  in `AdvanceCamera`, the view asked what lies under the pointer, its cursor information, the right-click order); and a live
+  window tells a new interface where the pointer stands (`PointerStands`, `ui/maui/input.cpp`: as the original asked the
+  system for it), so the edge does answer a pointer that rests there. His test is `ui/tests/edge_pointer.lua`: on a Mac,
+  without a window, 12 checks, 0 failed. This fork had its own lines for the edge alone (`[mousereported]`, its requests
+  12 and 14); they were dropped at its sync of 18 December 2026 for his.
+- *A loaded game answers no input until its interface is shown* — the game's own lock, kept; what is left to this fork
+  in it. The game locks the view as it makes the screen (`gamemain.lua`: `CreateUI`; `worldview.lua`'s `LockInput` stops
+  every input, the keys with the pointer, and hides the cursor) and unlocks it at its first frame (`OnFirstUpdate`), 3.5
+  seconds before anything can be seen. The author's rule leaves one case: a pointer that does stand at the edge of a full
+  screen when a game loads. The window says so at once, and the view, unlocked under the loading picture, slides the
+  camera away before anything is seen. `ui/data/hook/lua/ui/game/worldview.lua`, a hook of this fork, keeps that
+  unlocking for a game whose screen is restored, and locks the views that are there when it is asked (the engine's
+  restore of a split screen makes them anew, and a view made anew is unlocked): `savedscreen.lua` asks for it
+  (`RemasterKeepLockedUntilShown`) and ends it as the interface is shown (`RemasterUnlockInputNow`), when what the game
+  asked for meanwhile is answered and nothing it did not ask for. From the showing on the keys and the clicks work at
+  once. Read in the game's window on the build of the sync of 18 December 2026, a save whose camera stood at 552.5 where
+  the edge moves it, and the interface told at once that the pointer stands at the left edge: with the fork's hook the
+  view stays locked and the camera at 552.5 until the interface is shown; with the author's code alone (a save made with
+  `/noscreen 1`, which has none of the fork's screen) the view is unlocked from its first frame, and by the third second
+  the camera is at 8.9, the map's edge, and the interface is shown so.
 
-(For some hours that day the first mend did otherwise: the views stayed locked after the showing too, until the mouse
-moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both are gone.) A new
-game is not touched: its camera starts over the map's middle as far out as it goes, where the edge cannot move it.
+(For some hours on 17 December the first mend of this fork did otherwise: the views stayed locked after the showing too,
+until the mouse moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both
+are gone.) A new game is not touched: its camera starts over the map's middle as far out as it goes, where the edge
+cannot move it.
 
-**The music** is kept: the battle's or the peace's, the track that played and the place in it. FAF's `UserMusic.lua` keeps
-which in its own locals, which a load makes anew; the first frame of any game starts the peace (`gamemain.lua`:
-`OnFirstUpdate`), so a battle saved came back with the peace's cue. And neither of its two cues is one track: `Battle` holds
-four and `Base_Building` five, of which the engine takes one at random at every play (`SoundSystem::PlayCue`), so a load,
-which starts the music anew, played another track of the right mode, from its beginning. `ui/data/hook/lua/UserMusic.lua`,
-a hook of this fork, is read after the game's file and sees its locals. `RemasterSavedMusic` gives the tick the battle began
-(or 0), the tick of the battle's last notice, the notices counted, and the wave the music plays with the place in it;
-`RemasterRestoreMusic` takes them, first in the restore, before the game's first frame. The loaded game's first music plays
-what was saved: the game's own function plays its cue, and for that one play "Wave" and "At" stand in the cue's table, so
-the engine plays the saved wave from the saved place. A battle saved, its watch goes on over the ticks the save has, the
-peace coming 200 ticks after the last notice as before; the peace saved, the peace, the notices counted as they were.
-Where no track played at the save nothing is asked. And where the cue holds the saved wave nowhere, the engine plays the
-cue as any play does, its own pick from its start: a save made in the three seconds before the peace's cue keeps a battle's
-track (the game's `PlayMusic` leaves it sounding until then, and `BattleStart` is 0 already), which the peace's cue does not
-hold (`Battle` holds `Music#0`, `#2`, `#5` and `#8`, `Base_Building` `#1`, `#3`, `#6`, `#7` and `#9`, as each was asked of
-the engine for every wave of the bank); a mod's sounds may be saved with and loaded without.
-For that the engine has lines of this fork added to the parent's files, marked `[soundwave]`, none taken away. A sound's
-table may carry "Wave" (a wave bank's name, `#` and the wave's number, as `moho64ui_SoundInfo` names it) and "At"
-(seconds): `PlaySound` reads them (`ui/user/sound_bindings.cpp`) and asks `SoundSystem::PlayWave`, which has the pick of the
-cue's sound and of its event fall on that wave (`ui/sound/sound_system.cpp`); `moho64ui_SoundOf(handle)` gives a playing
-sound's wave, place and length, and nothing for what is not a sound's handle; the mixer's `Seek` and `Where` are where a
-voice's place is set and read (`ui/sound/mixer.cpp`), and a place that is not a finite number is not set: the wave begins
-at its start. Not kept: which cue of a list is next (one cue in each here).
-In the game's window, through the launcher, without sound, on the player's own settings: before the save the battle's track
-`Music#2` at 13.80 s; after the load from the main menu, read three frames on, `Music#2` at 13.80 s, and at 20.04 s six
-seconds later.
+**The music** is the author's own to keep now: the battle's or the peace's, the track that played and the place in it,
+and a battle's clock going on. FAF's `UserMusic.lua` keeps which in its own locals, which a load makes anew; the first
+frame of any game starts the peace (`gamemain.lua`: `OnFirstUpdate`), so a battle saved came back with the peace's cue.
+And neither of its two cues is one track: `Battle` holds four (`Music#0`, `#2`, `#5`, `#8`) and `Base_Building` five
+(`Music#1`, `#3`, `#6`, `#7`, `#9`), of which the engine takes one at random at every play, so a load, which starts the
+music anew, played another track of the right mode, from its beginning. Read here on 17 December 2026 and filed as
+[the author's issue 20](https://github.com/invictus-1/FA-Remaster/issues/20). Mended in this fork first (lines marked
+`[soundwave]` in the engine's sound files and a hook of `UserMusic.lua`: its requests 12 and 14), and by him the next day
+(`54917b62`, `7d82f71a`): the engine's `SoundSystem::Where` and `PlayFrom`, the mixer's `Where` and `SetWhere`, and for
+scripts `moho64ui_SoundWhere(handle)` and `moho64ui_PlaySoundFrom(params, wave, seconds)`; his hook of `UserMusic.lua`
+(`RemasterMusicToSave`, `RemasterMusicFromSave`); the part in `savedgame.lua`. Where the cue holds the saved wave nowhere
+(a save made in the three seconds before the peace's cue keeps a battle's track), his engine plays the cue's own pick
+from its start, as his `ui/tests/sound.lua` checks. The fork's lines were dropped at its sync of 18 December 2026 for his,
+which does the same by other names. His was read in the game's window then, through the launcher, without sound, on a
+copy of the player's settings, a save made in one start and loaded from the main menu in another: the battle's `Music#2`
+at 16.80 s before the save and at 16.82 s two frames after the load; the peace's `Music#6` at 38.84 s and at 38.86 s.
+Not kept by either: which cue of a list is next (one cue in each here).
 
 **The screen read again.** 1.5 seconds after the screen is put back, `savedscreen.lua` reads it once more (`Collect` into
-a clean table) and compares every field with what the save kept, the music left out: its notices are counted as the game
-goes, so a save made in a battle and loaded into that battle reads another number seconds on, though the music is as it
-was saved (the check below reads it right after the restore). Each difference is a line of the log, `moho64ui: a loaded
+a clean table) and compares every field with what the save kept. Each difference is a line of the log, `moho64ui: a loaded
 game's screen, not as it was saved: screen.chat.pinned: saved true, now nil`, so a player's own log says what did not come
 back. That the reading is not an empty one was seen once: with the chat's pin kept from being put back, that line was in
 the log and the check below failed on two of its lines.
@@ -230,15 +231,17 @@ the log and the check below failed on two of its lines.
 checksum, the same in the game never loaded, in the game loaded over the running one and in the game loaded from a new start
 of the program. *The interface's memory:* 917 named values (every module's fields that are numbers, strings or booleans,
 the size of each of its tables, the locals of its functions that are such), read twice before the save and after the load.
-Four differences were losses, and are kept since: the music's track and place (above); the right view's camera in a split
-map (`WorldCamera2`: the engine's `savedgame.lua` keeps `WorldCamera` alone, and it came back at the map's middle, as far
-out as it goes); the game's own camera positions, its keys 1 to 9 (`usercamera.lua`'s `StoredCameraSettings`, in a module a
-load makes anew); and the reason a recall cannot be asked for (`diplomacy.lua`), which the simulation tells once at the
-game's start (`recall.lua`): after a load the diplomacy dialog's recall button was enabled where the simulation still gated
-it. Console variables set in a game hold through a load in the same process. Differences that are none: modules not
-imported yet in the new interface; the start values of caches against used ones (the construction panel's, made anew from
-the selection); `diplomacy.lua`'s `alliedVictory`, true at the interface's start and after a load as the simulation has it
-(`simInit.lua`'s `OnPostLoad` sends it: a player without teammates does not request it). Left as the author has it
+Four differences were losses then, and none is now: the music's track and place (above); the right view's camera in a split
+map (`WorldCamera2`: it came back at the map's middle, as far out as it goes); the game's own camera positions, its keys 1
+to 9 (`usercamera.lua`'s `StoredCameraSettings`, in a module a load makes anew); and the reason a recall cannot be asked
+for (`diplomacy.lua`), which the simulation tells once at the game's start (`recall.lua`): after a load the diplomacy
+dialog's recall button was enabled where the simulation still gated it. This fork kept the four for a day (its requests
+12 and 14); the author keeps them since his `25b15876`, in his `savedgame.lua` and his hook of `UserMusic.lua`, and his
+`ui/tests/saved_game.lua` checks each. Console variables set in a game hold through a load in the same process.
+Differences that are none: modules not imported yet in the new interface; the start values of caches against used ones
+(the construction panel's, made anew from the selection); `diplomacy.lua`'s `alliedVictory`, true at the interface's
+start and after a load as the simulation has it (`simInit.lua`'s `OnPostLoad` sends it: a player without teammates does
+not request it). Left as the author has it
 (`docs/ui-saveload.md`: "Lost and not needed"): a sound heard once and a voice line being spoken, and the loop sounds of
 units, which start anew (in the first reading of the day: 27 cues playing before the save, 13 looping; 40 after the load,
 24 looping). The game's own, untouched: the transmissions' log (`transmissionlog.lua`: `OnPostLoad`), the score's data
@@ -270,43 +273,37 @@ each load: no difference. Not checked: a game with mods, the remastered sounds w
 place.
 
 The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
-game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split with the right view's
-camera put elsewhere, the chat, the idle list, the camera where the screen's edge moves it, a camera position of the game's
-own, a reason a recall cannot be asked for, the music of a battle), reads it as twenty-three values (the camera's place,
-zoom, heading and pitch among them, and the track the music plays), keeps them in the preferences and quick-saves; `load`
-loads that save from the main menu with the screen's edge set to move the view and the mouse never telling the interface
-where it is, as after a load it has not moved; once the screen is put back the music is read at once, as saved, its track
-among it, then five notices come, as of a fight that goes on, before the reading, which is not to call it different, and
-the values are compared with the ones before the save; `edge` loads it with the pointer telling the interface that it lies at the left edge under the loading
-picture, and leaving it as the interface is shown (a full screen's way, without a window: `moho64ui_EdgeScroll`,
-`moho64ui_MouseMove`). In each case that loads the view is asked to be locked until the interface is shown and let
-go then, and the camera's place (the focus, the zoom, the heading: a whole view reads the pitch of a split game's
-camera as another) not to move under the loading picture — without the game's lock kept, `edge` fails on both
-lines; then an arrow key is to move the view at once, and in `load` the peace music is to come back 200 ticks after
-the battle's last notice and before 240 (the game's watch looks at its timer once a real second, and in a window the
-game's time runs ahead of the real one after a load, so one look is more than ten ticks there: 219 were read in the
-game's window on 17 December 2026, where the bound was 215), and `load` ends by asking the engine for one wave of a cue at
-one place and reading it back (`Music#5` at 37.5 s, 191.3 s long: without a window nothing is mixed, so the place stays
-where it was asked), then for a wave the cue does not hold (`Music#1`, one of the peace's: the battle's cue plays its own
-pick, another wave, from its start), for a place that is not a finite number (`Music#5` at 0), and, through the hook
-itself, for the first music of a loaded game (`RemasterRestoreMusic`, then `StartPeaceMusic`: `Music#1` at 37.5 s);
-`hidden` saves in the peace's music, with the minimap on and the interface hidden, shows
-the interface again, loads that save over the running game and, the interface shown once more, compares the values
-that a save made so keeps (sixteen; the panels under a hidden interface are not kept). The
-minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and
-switched the minimap off after the load, into the profile too (found by a review of 17 December 2026: `hidden` failed on
-that line before the mend and passes after); `left` is the player's own way: a game launched from the skirmish lobby, the
-screen set up and saved, left for the menu, then loaded through the lobby's Load button and its dialog's file picker.
+game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the idle
+list, the camera where the screen's edge moves it), reads it as nineteen values (the camera's place, zoom, heading and
+pitch among them), keeps them in the preferences and quick-saves; `load` loads that save from the main menu with the
+screen's edge set to move the view and the mouse never telling the interface where it is; until the interface is shown
+the view is asked to be locked and the camera's place (the focus, the zoom, the heading) not to move under the loading
+picture, and once the screen is put back the values are compared with the ones before the save and an arrow key is to
+move the view at once; `edge` loads it with the pointer telling the interface that it lies at the left edge under the
+loading picture, and leaving it as the interface is shown (a full screen's way, without a window: `moho64ui_EdgeScroll`,
+`moho64ui_MouseMove`); `hidden` saves with the minimap on and the interface hidden, shows the interface again, loads that
+save over the running game and, the interface shown once more, compares the values that a save made so keeps (twelve; the
+panels under a hidden interface are not kept). The minimap is read only with the interface shown: put into a save made
+under a hidden interface, it came back as off and switched the minimap off after the load, into the profile too (found by a
+review of 17 December 2026: `hidden` failed on that line before the mend and passes after); `left` is the player's own way:
+a game launched from the skirmish lobby, the screen set up and saved, left for the menu, then loaded through the lobby's
+Load button and its dialog's file picker. Its map is whole, as a player's usually is: the other cases split theirs, and the
+engine's restore of a split screen makes the views anew, unlocked, so the view the game locked itself is read to stay
+locked in `left` alone (with the hook's hold dropped on purpose, it fails on that line).
 Every case that loads waits for the screen to be read again and asks for no difference. The game's speed is among the
 values only where the session's is adjustable (`GameSpeed = "adjustable"` in the session file). `moho64ui` needs the
-variable above in each of these, which are run on a copy of the preferences (`--prefs`; the language `EN`); on 17 December
-2026, without a window, each ended `TEST done: 0 failed` on the build with the engine's lines — and without those lines
-`load` failed on its camera's line, the camera 233 units from where it was saved. The same day in the game's window,
-through the launcher, on the player's own settings and a save whose camera stood where theirs did (667.3, 18.7, 343.0;
-zoom 27.92), the mouse not moved: under the loading picture the view locked and the camera still; the view let go as the
-interface was shown, the camera where it was saved for 8 seconds; the left arrow moving it 100 units in half a second; the
-screen read again without a difference. The same once more with the pointer telling the interface that it lay at the
-screen's edge under the picture and leaving it as the interface was shown. The commands:
+variable above in each of these, which are run on a copy of the preferences (`--prefs`; the language `EN`). On 18 December
+2026, on the build of the sync with the author's `25b15876`, without a window: each ended `TEST done: 0 failed` — as did
+his own `ui/tests/edge_pointer.lua` (12 checks) and `ui/tests/sound.lua`, and the four cases of `ui/tests/saved_game.lua`
+run in their order (`save`, `load`, `ingame`, `dialog`), which since his changes ask for the split screen's right view, a
+camera spot, the camera positions, the recall's reason and the music with its place — and `--check-lua`: 8,002 files, 0
+failed. (At the sync's first running the four cases that load failed each on the view's lock: the engine's restore of a
+split screen makes the views anew, unlocked; the hook locks the views it finds since.) Once more that day, on the build of
+`a2efacf3d55b` (a note of the sync's review; the commit before it gives `left` its whole map): the five cases, his four,
+`edge_pointer` and `sound` again, each 0 failed; and `left` once with the hook's hold dropped on purpose, red on the view's
+lock alone. `--check-lua` was not run again then: what had changed since was this check's script and these notes only. In
+the game's window, through the launcher, without sound: the menu with the player's own settings, and this check's `load`
+and `edge`: each `TEST done: 0 failed`. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
@@ -337,10 +334,10 @@ with a control group and its minimap shown ran on from its 13th to its 53rd seco
 
 ## Not working, or not checked
 
-- **A pointer the interface was not told of** still reads as the screen's corner to the rest of the engine: the view asked
-  what lies under the pointer (`CursorView`, and `GetMouseWorldPos` with it), the cursor information a view gives its
-  scripts, and the hovering of a waypoint's line (`ui/maui/worldview.cpp`). None of them moves anything by itself, so they
-  are as the author's code has them; only the camera's edge has the rule above.
+- **A pointer standing at the screen's edge when a game loads.** The author's rule (`6765493a`) has a live window tell a
+  new interface where the pointer stands, and the game unlocks the view at its first frame, under the loading picture:
+  with his code alone the camera slid 544 units, to the map's edge, before the interface was shown (above). This fork's
+  hook holds the view until the interface is shown. Not told to the author: his issue 19 stands as he left it.
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
   lens on: the parent mended that on 13 December 2026 (`cb5a34b1`: the bloom read another picture's alpha), after
   this fork's last sync; the sync of 16 December 2026 brought the mend in, and the land is drawn since.
