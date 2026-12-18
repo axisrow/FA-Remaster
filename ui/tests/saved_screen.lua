@@ -346,7 +346,9 @@ if rawget(_G, 'moho64ui_loadedGame') then
         if edgeOn then  -- (nothing waits for the mouse once the interface is shown: the keys work at once)
             -- (the engine keeps a key down only while its window is in front, KeyIsDown: a player who goes to another
             -- program while this check's window stands is not to fail it. One run of edge in the game's window failed on
-            -- the line below on 19 December 2026, and the log could not say why: the line names the engine's state now.)
+            -- the line below on 19 December 2026, and the log could not say why: the line names the engine's state now.
+            -- The key down for the engine false with the window said to be in front: the window left the front while the
+            -- arrow was held, or a control with the keyboard focus blocks keys.)
             moho64ui_WindowFocus(true)
             local before = CameraText()
             ConExecute("ui_ArrowKeysScrollView 1")
