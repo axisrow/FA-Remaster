@@ -344,12 +344,18 @@ if rawget(_G, 'moho64ui_loadedGame') then
         end
         Compare(hiddenCase and "as before the interface was hidden" or "as before the save", Screen(), was, hiddenCase and kept or order)
         if edgeOn then  -- (nothing waits for the mouse once the interface is shown: the keys work at once)
+            -- (the engine keeps a key down only while its window is in front, KeyIsDown: a player who goes to another
+            -- program while this check's window stands is not to fail it. One run of edge in the game's window failed on
+            -- the line below on 19 December 2026, and the log could not say why: the line names the engine's state now.)
+            moho64ui_WindowFocus(true)
             local before = CameraText()
             ConExecute("ui_ArrowKeysScrollView 1")
             moho64ui_Key(316, nil, "down")
             local arrowMoved = WaitFor(function() return CameraText() ~= before end, 300)
+            local state = string.format("the key down for the engine %s, the view locked %s, Alt %s, the game's speed %s, paused %s",
+                tostring(IsKeyDown(316)), tostring(worldview.IsInputLocked()), tostring(IsKeyDown(309)), tostring(GetGameSpeed()), tostring(SessionIsPaused()))
             moho64ui_Key(316, nil, "up")
-            check("an arrow key moves the view", arrowMoved, true)
+            check("an arrow key moves the view (" .. state .. ")", arrowMoved, true)
         end
         Finish()
     end)

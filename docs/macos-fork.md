@@ -303,7 +303,13 @@ split screen makes the views anew, unlocked; the hook locks the views it finds s
 `edge_pointer` and `sound` again, each 0 failed; and `left` once with the hook's hold dropped on purpose, red on the view's
 lock alone. `--check-lua` was not run again then: what had changed since was this check's script and these notes only. In
 the game's window, through the launcher, without sound: the menu with the player's own settings, and this check's `load`
-and `edge`: each `TEST done: 0 failed`. The commands:
+and `edge`: each `TEST done: 0 failed`. On the build of the merged `main` (`93868482`, 19 December 2026) all of it once
+more, without a window and in the window — and one run of `edge` in the window failed on its arrow's line alone and
+passed at its repeat. The cause is the engine's rule (`KeyIsDown`): a key is down only while the game's window is in
+front, so a player gone to another program while the check's window stands takes the arrow from it. The loaded game says
+its window is in front before the arrow is pressed now (`moho64ui_WindowFocus`), and the arrow's line names what the
+engine saw: with the window said not to be in front, the line fails with "the key down for the engine false, the view
+locked false", as that run did. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
