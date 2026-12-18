@@ -17,11 +17,13 @@
 --            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved
 --   hidden:  a live game (seed 8): the minimap on, the screen read, the interface hidden, quick-saved, the interface
 --            shown, that save loaded over the running game; the screen put back and read again, the interface is shown
---            again and the values kept under a hidden interface compared. The minimap is
---            among them, and read after the showing: under a hidden interface GetMinimapState gives false whatever the
---            player chose, and a save made so once switched the minimap off after its load.
+--            again and the values kept under a hidden interface compared. The minimap is among them, and read after the
+--            showing: under a hidden interface GetMinimapState gives false whatever the player chose, and a save made so
+--            once switched the minimap off after its load.
 --   left:    the player's own way (--stage setup --size 1920x1080 --lua ... --lua-again --game-lua ... --seed 9): a game
---            launched from the skirmish lobby, at tick 250 the screen set up and saved as ScreenLeft, left for the menu
+--            launched from the skirmish lobby, at tick 250 the screen set up (the map whole, as a player's usually is: the
+--            other cases split it, and the engine's restore of a split screen makes the views anew, unlocked, so the view
+--            the game locked itself is read to stay locked here alone) and saved as ScreenLeft, left for the menu
 --            (ExitGame); the lobby again from the main menu, its Load button, that save in the dialog's file picker:
 --            loaded, and compared as in load
 -- Every case that loads waits for savedscreen.lua to read the screen again (1.5 seconds after the restore, compared with
@@ -203,8 +205,9 @@ local function Compare(what, got, want, names)
     for _, name in pairs(names or order) do check(name .. " " .. what, got[name], want[name]) end
 end
 
--- The screen set up; every step on its own, a failing one a failed check and the others going on.
-local function Prepare(minimapOn)
+-- The screen set up; every step on its own, a failing one a failed check and the others going on. `whole`: the map is left
+-- whole (left's game); else it is split.
+local function Prepare(minimapOn, whole)
     local construction, chat = of('construction'), import(Game .. 'chat/ChatController.lua')
     local Score, Mfd, TabBar, Econ, Avatars, Groups, Objectives = of('score'), of('multifunction'), of('tabs'), of('economy'), of('avatars'), of('controlgroups'), of('objectives2')
     local function set(what, fn)
@@ -223,7 +226,7 @@ local function Prepare(minimapOn)
         local box = of('avatars').GetCheck('engineer')
         if box and box:IsChecked() ~= open then box:SetCheck(open) end
     end
-    set('the split map', function() of('borders').SplitMapGroup(true, true) end)
+    if not whole then set('the split map', function() of('borders').SplitMapGroup(true, true) end) end
     set('the reclaim labels', function() of('reclaim').ShowReclaim(true) end)
     WaitSeconds(0.5)
     -- the player's units: the commander, an engineer and a factory where there are (a skirmish's start has the commander alone)
@@ -358,10 +361,12 @@ ForkThread(function()
     Tick(250)
     WaitFor(function() return not gamemain.gameUIHidden end, 3000)  -- (the opening's end)
     local hiddenCase = case == "hidden"
-    if case == "left" then  -- (the player's way: the screen set up and saved, then the game left for the menu)
-        Prepare(false)
+    if case == "left" then  -- (the player's way: the screen set up and saved, then the game left for the menu; the map whole)
+        Prepare(false, true)
         WaitSeconds(1.5)
         local before = Screen()
+        -- (the map whole, as this case is meant to: read as the engine's savedgame.lua reads the split)
+        check("the map is whole at the save", of('borders').mapSplitState and true or false, false)
         SetPreference(keyLeft, before)
         local said = Save('ScreenLeft')
         LOG("TEST note the save: " .. said)
