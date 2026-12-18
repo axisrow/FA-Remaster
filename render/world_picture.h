@@ -233,6 +233,16 @@ class WorldPicture {
   // The map begun is not wanted: let go of once its opening is done (that goes on, over the next frames); another may
   // be begun at once.
   void CancelMap();
+  // [letgo] (the interface's request 100: the main menu's film) The world shown let go of, the picture and its device kept:
+  // what it holds given back over the next frames (as a world a SwapMap leaves is; one that Open made itself at once, and
+  // its card memory only when the picture goes, as SwapMap's), and from then on each frame the backdrop and the interface
+  // layer alone, over black, as a picture just opened draws them; a later BeginMap / SwapMap as in a picture just opened:
+  // the game's beats begin afresh (GameStarted again) and the world's own switches (SetLifeBars, SetWorkBars, SetUnexplored,
+  // SetStrategicIcons, SetSelectionMarks, SetOrderLineSettings) are given again after that swap. The picture's own settings
+  // stay as set (SetWorldShown among them). Between frames, and not while Beat may be running (the beats are made anew, as
+  // SwapMap's and RestartMap's). A map opening behind is left as it is (CancelMap for that). False (nothing done) while a
+  // photo is being made; true otherwise, also when no world was shown.
+  bool LetGoOfWorld();
   // At most this long of each frame (milliseconds, after its EndFrame) goes to what a map opening behind, or a world
   // being let go of, asks of the frames' thread (2 at first; at least one ask a frame is always done).
   void SetLoadBudget(float ms);
@@ -523,15 +533,19 @@ class WorldPicture {
   // After Open (of any picture, the menu's too): whether this device has ray tracing (Direct3D 12 with DXR 1.1,
   // Vulkan with ray queries; never on the Mac), for greying SetRayTracing out where it would do nothing.
   bool RayTracingSupported() const;
-  // [gtx1080] After Open (of any picture, the menu's too): the settings this card is suggested for a first start, by what its
-  // report reads (ray tracing, the card's own memory) and the window's size: `preset` the interface's remastered looks' level
+  // [gtx1080] After Open (of any picture, the menu's too): the settings this card is suggested for a first start, by ray
+  // tracing, the memory the system grants the program (its budget now, no more than the card's own; [req102]) and the window's size: `preset` the interface's remastered looks' level
   // (remaster_preset: 0 Off, 1 Low, 2 Medium, 3 High, 4 Ultra), `textureLevel` the game's Texture Detail (texture_level: 0
   // High, 1 Medium, 2 Low; SetTextureDetail), `shadowQuality` the game's Shadow Fidelity (shadow_quality: 3 a sun's shadow
   // map of 4096, 2 of 2048, 1 of 1024), and the reason in words, for the log and a tooltip. The rule and the measures it
-  // rests on: world_picture.cpp, SuggestedPreset. preset -1: no device yet (nothing suggested). By memory and ray tracing;
+  // rests on: world_picture.cpp, SuggestedByMemory and SuggestedPreset. preset -1: no device yet (nothing suggested). By memory and ray tracing;
   // [speedtest] and, once the card's speed is known (StartSpeedTest, SetSpeedTest), by it: the preset goes down to the first
   // that takes the card 16.7 ms or little more at the window's size and the Render Scale set; Low where none does, and
-  // `reason` says so. An estimate either way: a host should let the player's own choice stand over it.
+  // `reason` says so. An estimate either way: a host should let the player's own choice stand over it. [req102] With texture
+  // streaming on (`streamingSide`, else this picture's SetTextureStreaming or the environment as a world takes it) the need is
+  // the one measured with streaming at 512. By memory: what a late game NEEDS without what is made ahead (a cache), against
+  // the room (the system's budget for the program now, no more than the card's own, else the card's own) with a tenth of it
+  // to spare. The budget moves with what other programs hold on the card; it is read again at most every 2 s.
   struct PresetSuggestion {
     int preset = -1, textureLevel = 0, shadowQuality = 3;
     std::string reason;
@@ -539,8 +553,10 @@ class WorldPicture {
     float cardMs = -1;     // about how long the card will take for the world's picture with `preset`, milliseconds; below 0: not known
     float cardMsNow = -1;  // the same with the preset asked about (`presetNow`; below 0 with none: Custom)
   };
-  PresetSuggestion SuggestedPreset(int presetNow = -1) const;
-  PresetSuggestion SuggestedByMemory() const;  // (its first half: by memory and ray tracing alone)
+  // `streamingSide`: the player's texture streaming as SetTextureStreaming takes it (any side above 0: on, counted at 512's
+  // measures; 0 off); -1: this picture's own.
+  PresetSuggestion SuggestedPreset(int presetNow = -1, int streamingSide = -1) const;
+  PresetSuggestion SuggestedByMemory(int streamingSide = -1) const;  // (its first half: by memory and ray tracing alone)
   // [speedtest] (speed_test.h) The card's speed test: a fixed piece of work beside the frames of the next second or so, timed
   // by the card's own clock. A host starts it in its menu, with a picture open and shown, when no shader is being compiled;
   // it adds some 6 ms of the card's time to a frame while it runs (up to some 12 on a slow card; not counted in
@@ -584,6 +600,12 @@ class WorldPicture {
     bool groundDetail = true;         // SetGroundDetail
     bool weatherEffects = true;       // SetWeatherEffects (the real ocean and the surf with them)
     bool surround = true;             // the land outside the map (the map's edge "beyond", World::mapSurround; a map with one)
+    // [vram101] (the interface's request 101) texture streaming, as SetTextureStreaming: the side its small copies are made at;
+    // 0 or less: off (SetTextureStreaming's -1, "as the environment says", is NOT read here: pass the player's value; the
+    // game's default is on at 512). It shrinks the "textures" part (the units' textures, the only ones streamed) and
+    // "made_ahead"; the other parts stay. Measured at 512 (2026-12-18); another side gives 512's figures, still measured,
+    // with what streaming saves at 512 added to marginMB.
+    int textureStreaming = 0;
     // What a game will want later made ahead (World::readAhead). NOT a player's choice: always on in a game (the viewer's
     // --no-read-ahead alone switches it off); here so that the estimate can be held against such runs.
     bool readAhead = true;
@@ -607,7 +629,7 @@ class WorldPicture {
     std::vector<CardMemoryPart> parts;
     double totalMB = 0, marginMB = 0;
   };
-  // Pure arithmetic from the measures of 2026-11-14 (world_picture.cpp says which run each number rests on): no device, no
+  // Pure arithmetic from the measures of 2026-11-14 (texture streaming's of 2026-12-18) (world_picture.cpp says which run each number rests on): no device, no
   // file, any thread, any time (before Open too); about a microsecond. The parts in a fixed order (not by size).
   // "made_ahead" is what a game makes ahead of its use (the kinds the armies may build) as long as the card has room: it is
   // given as it came on a card of 8 GB; it is less on a smaller card and more on a larger one by itself, and never takes the
@@ -631,6 +653,11 @@ class WorldPicture {
   // (half width and height, a quarter of the memory), 2 the two largest. Before Open: it applies to what
   // the next Open loads. The sun's shadows' detail is the world's `shadowSize` (world()->shadowSize).
   void SetTextureDetail(int drop);
+  // [streamon] The player's texture streaming option: 0 off, a side (512: a unit's texture larger than that starts at the
+  // size that is not, its full size made once it is drawn large: TextureCache::streaming; at least 64), -1 none given
+  // (MOHO64_TEXTURE_STREAMING, else off: the game sets it, on by default since 2026-12-18). Before Open: it applies to
+  // what the next Open (or map opened behind) loads.
+  void SetTextureStreaming(int side);
   // The thin bar of a unit's work (a build, an upgrade, a commander's enhancement: how far it is)
   // under where its life bar is, and the game's pause mark over a unit the player has paused. For
   // the units of the army the picture is for (SetFocusArmy; every army's when it is for none).

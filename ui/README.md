@@ -216,6 +216,9 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
 - Dense Branch Shields (Astra's, 2026-12-16; the renderer's [densebranch]): a hit shield's pattern as her dense
   branches, the Cybran shields' own as the UEF's hex; ON by default (Chris 12-16), off the earlier pattern; from the next map; Effects & Battle,
   `remaster_dense_shields` (`docs/ui-options-layout.md`, its section).
+- Texture Streaming (2026-12-18; the renderer's [streamon]): large unit textures small first, full size once drawn
+  large (less card memory); ON by default (Chris 12-18), off every texture whole; from the next map; Display &
+  Performance, `remaster_texture_streaming` (`docs/ui-options-layout.md`, its section).
 - Land Mirrored in Water (ours as an option, 2026-11-17; the renderer's `SetStrongWaterMirror`): without ray tracing
   the water mirrors land and rocks strongly (on, the default: Chris's "Yes, default on"), or as before (off); the
   Remastered tab's Water, `remaster_land_mirror` (`docs/ui-options-layout.md` 8).
@@ -383,7 +386,7 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   The program's own key actions in every key map (Chris, 2026-10-23; `ui/data/hook/lua/keymap/keymapper.lua`, a hook):
   each with its key (Ctrl-Alt-S statistics, Ctrl-Alt-C cinematic camera, Ctrl-Alt-F12 photo, Alt-P photo mode,
   Ctrl-Shift-P command palette, Ctrl-T replay timeline, Ctrl-Alt-V follow camera, Y radial ping, Ctrl-Shift-B /
-  Ctrl-Shift-. / Ctrl-Shift-, replay bookmarks, and FAF's own camera spots 1..9: Ctrl-Alt-1..9 save, Alt-1..9 go
+  Ctrl-Shift-. / Ctrl-Shift-, replay bookmarks, Ctrl-] / Ctrl-Shift-] a paused replay stepped on, Ctrl-Alt-I the unit inspector, and FAF's own camera spots 1..9: Ctrl-Alt-1..9 save, Alt-1..9 go
   there) comes into FAF's three presets (default, hotbuild, alternative) and into the player's
   saved key map wherever that key is free there (not bound, and not the Shift / Alt version of a hotbuild key, which
   the hotbuild modifiers take in a game); a taken key is left alone and the action stays unbound in that map. Added

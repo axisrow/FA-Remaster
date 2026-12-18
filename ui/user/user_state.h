@@ -134,6 +134,15 @@ struct ReadyUnitViews {
   // (GameSession::TakeBeatSync), only while there is an interface to give it to, and emptied by RefreshUserUnits,
   // which hands a selected one's place in the selection and its control groups to the unit it became.
   std::vector<std::pair<uint32_t, uint32_t>> handOvers;
+  // The unit inspector's unit (the debugger's step B, moho64ui_DescribeUnit): `describeAsked` the unit the interface
+  // wants described after the next beat on the beats' thread (0xffffffff: none; written by the interface, taken when a
+  // beat starts there), `described` that unit's DescribeUnitText as the last such beat left it (empty: not there),
+  // of unit `describedId` at tick `describedTick`. So the panel follows its unit while beats run back to back.
+  uint32_t describeAsked = 0xffffffffu;
+  uint32_t describedId = 0xffffffffu;
+  uint32_t describedTick = 0;
+  std::string described;
+  bool describedThere = false;  // (false: the unit was not there after that beat: gone)
 };
 
 class UserState {
@@ -204,7 +213,7 @@ class UserState {
     // The renderer's suggestion for this card (GameSession::SuggestedPreset; moho64ui_SuggestedPreset, the Options'
     // recommendation). Unset, or false from it: none known. [speedtest] `presetNow` the Remastered Preset set (for
     // cardMsNow); PresetAdvice below.
-    std::function<bool(int presetNow, PresetAdvice* advice)> suggestedPreset;
+    std::function<bool(int presetNow, int streamingSide, PresetAdvice* advice)> suggestedPreset;  // (streamingSide: -1 the player's)
     // [speedtest] The card's speed test (GameSession::StartSpeedTest and the others; ui/REQUESTS.md 97): unset, start
     // false: none (no picture drawn into the window).
     std::function<bool()> startSpeedTest;
@@ -898,9 +907,10 @@ struct LookSettings {
   int colorVision = 0;
   // Menu Background (ours, the Interface tab; Chris approved 2026-11-08, docs/ui-menuflight.md): what plays behind the
   // main menu, 0 Remastered Flight (the live battle over Seton's Clutch Remastered: app/menu_flight.h, the default),
-  // 1 Original Dusk (the menu's background as before: stock Seton's in the evening), 2 Still (one picture, the lightest).
+  // 1 Original Dusk (the menu's background as before: stock Seton's in the evening), 2 Still (one picture, the lightest),
+  // 3 Film (a looped video filmed ahead, its first frame shown at once: draw/film.h; Chris 2026-12-18).
   // Menu Battle Sound: the flight's battle heard from afar (true: Distant) or not (false, the default: music only, the
-  // original's menu). Consoles remaster_menu_background flight|dusk|still, remaster_menu_sound off|distant.
+  // original's menu). Consoles remaster_menu_background flight|dusk|still|film, remaster_menu_sound off|distant.
   int menuBackground = 0;
   bool menuBattleSound = false;
   // The Sound tab's Sounds (docs/ui-options-layout.md): true, the remastered ones where there is one (sound/remastered.h);
@@ -956,6 +966,12 @@ struct LookSettings {
   // ren_MipSkipLevels 0..2 (the game's Texture Detail: High 0, Medium 1, Low 2): the largest sizes
   // of each big texture left out, from the next picture made (WorldPicture::SetTextureDetail).
   int textureDetail = 0;
+  // Texture Streaming (the renderer's [texstream] / [streamon], WorldPicture::SetTextureStreaming; Chris, 2026-12-18: "Yes,
+  // on by default"): a unit's texture larger than 512 made at a smaller size first, its full size once it is drawn large
+  // (less card memory, the same picture up close); off: every texture at its full size from the start, as before. Taken
+  // by the next map opened (a game's, the menus'), as the Texture Detail. Console remaster_texture_streaming 0|1.
+  bool textureStreaming = true;
+  int TextureStreamingSide() const { return textureStreaming ? 512 : 0; }  // (the renderer's side: 512 Chris's default)
   // "Graphics API" (Chris, 2026-10-15): Vulkan in place of Direct3D 12, the default; taken when a
   // picture is made (WorldPicture::SetVulkan before Open).
   bool vulkan = false;

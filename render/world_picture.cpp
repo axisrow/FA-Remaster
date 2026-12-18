@@ -22,6 +22,7 @@
 #include "ground.h"
 #include "gfx.h"
 #include "hitch_log.h"  // [bgload]
+#include "hang_dump.h"  // [stalldump]
 #include "photo.h"
 #include "sim/sim_view.h"  // [session]
 #include "sim/terrain.h"
@@ -217,6 +218,8 @@ struct WorldPicture::Impl {
   }
   Lens lens;                           // SetLens (cinecam)
   int textureDetail = 0;               // SetTextureDetail
+  int textureStreaming = -1;           // [streamon] SetTextureStreaming (-1: none given)
+  double adviceBudgetAt = -1e9, adviceBudgetMB = 0;  // [req102] (the budget SuggestedByMemory read last, and when: kept 2 s)
   Season season = Season::Summer;      // [seasons] SetSeason
   bool weather = false, dayOff = false;
   std::vector<Vec3> armyColors;
@@ -548,6 +551,28 @@ struct WorldPicture::Impl {
   }
 };
 
+// [texstream] Texture streaming (textures.h, TextureCache::streaming): a unit's texture larger than `side` made at the size that
+// is not first, its full size when drawn large enough. [streamon] The player's option (SetTextureStreaming: `option`, -1 none
+// given) wins; then MOHO64_TEXTURE_STREAMING (a side; "0" or "off": off; anything else that is no number: 512); else off.
+// The game turns it on through its option (Chris, 2026-12-18: "Yes, on by default"; the interface's default 512); every
+// other program with a picture (the viewer's --picture, the map tool, the tests) keeps it off unless asked.
+static int StreamingSide(int option) {  // [req102] (the side a world takes, 0: off; shared with SuggestedByMemory)
+  int side = 0;
+  if (const char* e = std::getenv("MOHO64_TEXTURE_STREAMING"); e && *e) {
+    char* end = nullptr;
+    const long n = std::strtol(e, &end, 10);
+    side = std::strcmp(e, "off") == 0 ? 0 : end != e ? static_cast<int>(std::clamp(n, 0L, 16384L)) : 512;
+  }
+  if (option >= 0) side = option;
+  return side;
+}
+
+static void StreamingFromEnvironment(TextureCache* textures, int option) {
+  const int side = StreamingSide(option);
+  textures->streaming = side > 0;
+  if (side > 0) textures->streamLow = std::max(side, 64);  // (a floor: smaller first sizes would all be wanted at once)
+}
+
 static double SteadySeconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static double photoBudget = 0;  // (photomode: SetPhotoBudget, for checks; 0: the card's own, PhotoBudgetNow)
 void WorldPicture::SetPhotoBudget(double bytes) { photoBudget = std::max(bytes, 0.0); }
@@ -690,6 +715,7 @@ bool WorldPicture::Open(const moho::Vfs* vfs, const std::string& mapPath, std::s
   gRayShaders = (m.rayReflections || m.rayTracing > 0) && m.device->RayTracing();
   m.world = std::make_unique<World>(m.device.get(), vfs);
   m.world->textures.detail = m.textureDetail;
+  StreamingFromEnvironment(&m.world->textures, m.textureStreaming);  // [texstream] [streamon]
   m.world->season = m.season;  // [seasons] (taken in as the map opens)
   m.world->mapOverlay = m.mapOverlay;
   m.world->planetWeather = m.planetWeather;
@@ -717,11 +743,12 @@ bool WorldPicture::BeginMap(const std::string& mapPath, std::function<void(World
   Impl::Load* l = load.get();
   // (all of it on the loading thread, the world's making too: its parts' making took half a second on the frames' thread;
   // `before` there as well; the picture's settings as they are now)
-  l->thread = std::thread([l, vfs = m.vfs, detail = m.textureDetail, season = m.season, overlay = m.mapOverlay, legacy = legacyCampaignLook, bundles = m.BundlesNow(), before = std::move(before)] {
+  l->thread = std::thread([l, vfs = m.vfs, detail = m.textureDetail, streamOption = m.textureStreaming, season = m.season, overlay = m.mapOverlay, legacy = legacyCampaignLook, bundles = m.BundlesNow(), before = std::move(before)] {
     gRayShadersHere = l->rays ? 1 : 0;
     l->world = std::make_unique<World>(l->device.get(), vfs);
     World& w = *l->world;
     w.textures.detail = detail;
+    StreamingFromEnvironment(&w.textures, streamOption);  // [texstream] [streamon]
     w.season = season;
     w.mapOverlay = overlay;
     w.legacyCampaign = legacy;  // [legacycampaign] (as it was when the map was begun)
@@ -767,6 +794,27 @@ void WorldPicture::CancelMap() {
   if (!m.heldProps.empty()) m.frames.HoldPropEvents(&m.heldProps);  // [session] (the world shown's next beat has them)
   if (!m.heldEffects.empty()) m.frames.HoldEffectEvents(&m.heldEffects);  // [deposits] (and these)
   m.cancelled.push_back(std::move(m.load));  // (let go of by ServiceLoads once its opening is done; another may begin now)
+}
+
+// [letgo] (world_picture.h)
+bool WorldPicture::LetGoOfWorld() {
+  Impl& m = *impl_;
+  if (m.photo.on) return false;
+  if (!m.world) return true;
+  if (m.prepared) {  // (a frame LifeBarAnchors began for the next Draw: ended unseen)
+    m.device->EndFrame(nullptr, false);
+    m.prepared = false;
+  }
+  m.EndShownWarming(true);  // [takewarm]
+  std::unique_ptr<World> old = std::move(m.world);
+  std::unique_ptr<LoadingDevice> oldDevice = std::move(m.worldDevice);
+  m.ForgetWorld();  // (the views' pictures let go of while the world they drew is still there, as SwapMap does)
+  m.shownPath.clear();  // [devicelost] (no world to open again on a new device)
+  m.shownBefore = {};
+  m.sessionArmies.reset();  // [session] (a reading of the game shown, which GameStarted would take: none now)
+  if (!m.device->Lost()) m.device->SetPhotoWindow(-1, -1);  // (the minimap's picture the device keeps: let go of; a warm frame makes it again)
+  m.LetGo(std::move(old), std::move(oldDevice));
+  return true;
 }
 
 void WorldPicture::SetLoadBudget(float ms) { impl_->loadBudgetMs = std::max(ms, 0.0f); }
@@ -1813,6 +1861,11 @@ void WorldPicture::SetInterfaceLayer(const uint32_t* pixels, int width, int heig
 }
 
 void WorldPicture::DrawToWindow(const Camera& camera, int width, int height, double tick) {
+  // [stalldump] (MOHO64_HANG_DUMP=<seconds>: every thread's stack when no frame has been drawn for that long; nothing unset)
+  HangDumpStart();
+  struct Beat {
+    ~Beat() { HangDumpBeat(); }
+  } beat;
   Impl& m = *impl_;
   if (!m.device || !m.HostShows()) return;
   if (m.Lost()) return;  // [devicelost] (nothing is drawn with a lost device: the host calls RecoverDevice)
@@ -1875,6 +1928,7 @@ void WorldPicture::DrawToWindow(const Camera& camera, int width, int height, dou
   m.device->EndFrame(m.checkCapture, true);
   m.checkCapture = nullptr;
   if (m.world) TakeStats(std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - ending).count());
+  else m.stats.cardBytes = static_cast<long long>(m.device->MemoryInUse());  // [letgo] (what the card holds with no world: its count kept current)
   m.ServiceLoads(m.loadBudgetMs);  // [bgload] (what a map opening behind asks of this thread, between frames)
 }
 
@@ -2333,6 +2387,8 @@ void WorldPicture::SetLightPrototype(int which) {  // [lightproto]
 
 bool WorldPicture::RayTracingSupported() const { return impl_->device && impl_->device->RayTracing(); }
 
+// [req102] SINCE 2026-12-18 (SuggestedByMemory) the thresholds are the late game's NEED without what is made ahead, against the room with a tenth
+// spare (SuggestedByMemory says the numbers); the table below is the rule's history, the first rule's measures.
 // [gtx1080] (world_picture.h) The rule, from what the card held in the measures of 2026-11-14 (SETONS_R, eight M28 armies, the
 // game's full set of looks, --card-memory 8192, the most of the card's memory a run held, MemoryInUse, MB):
 //                              beat 3000 near   beat 9000 near   beat 9000, the whole map
@@ -2376,8 +2432,8 @@ bool WorldPicture::SetSpeedTest(const std::string& text) {
   return true;
 }
 
-WorldPicture::PresetSuggestion WorldPicture::SuggestedPreset(int presetNow) const {
-  PresetSuggestion s = SuggestedByMemory();
+WorldPicture::PresetSuggestion WorldPicture::SuggestedPreset(int presetNow, int streamingSide) const {
+  PresetSuggestion s = SuggestedByMemory(streamingSide);
   if (s.preset < 0) return s;
   // [speedtest] the preset that the card's speed allows too, from the one its memory allows downwards
   s.pending = impl_->speedTest.Running();
@@ -2403,49 +2459,73 @@ WorldPicture::PresetSuggestion WorldPicture::SuggestedPreset(int presetNow) cons
   return s;
 }
 
-WorldPicture::PresetSuggestion WorldPicture::SuggestedByMemory() const {
+WorldPicture::PresetSuggestion WorldPicture::SuggestedByMemory(int streamingSide) const {
   PresetSuggestion s;
   gfx::Device* device = impl_->device.get();
   if (!device) return s;
   const double card = static_cast<double>(device->CardMemory()) / (1 << 20);  // MB
   const bool rays = device->RayTracing();
   const double megapixels = static_cast<double>(device->Width()) * static_cast<double>(device->Height()) / 1e6;
-  constexpr double kFull = 7800, kMedium = 5300, kLow = 3350;  // (the late game's most at 1440p, 3.69 megapixels, by texture detail)
-  constexpr double kRaysMore = 400, kPerMegapixel = 130, kSpare = 1024;
+  // [req102] (the interface's request 102, its choice of 2026-12-18: the advice by the same truth as the Options' memory
+  // strip, EstimateCardMemory) what a late game NEEDS at 1440p (3.69 megapixels) by texture detail, without what World makes
+  // ahead (a cache: it fills only room the budget leaves and never takes the card over it), with texture streaming at 512
+  // and without: SETONS_R's eight armies at beat 9000, an 8 GB card imitated, the most over 300 frames, read-ahead off
+  // (_scratch/render/t1218/vram101): High near 6732 / far 6522 without, 5278 / 4185 with (the larger taken); Medium far 3107 /
+  // 2613; Low near 2306 / 2307. (Before: the most WITH what is made ahead, 7800 / 5300 / 3350, which on a card of 8 GB is
+  // the card's whole budget: a 4 GB card was told Low textures where the strip showed Medium fitting.)
+  const bool streaming = StreamingSide(streamingSide >= 0 ? streamingSide : impl_->textureStreaming) > 0;
+  const double kFull = streaming ? 5278 : 6732, kMedium = streaming ? 2613 : 3107, kLow = streaming ? 2307 : 2306;
+  constexpr double kRaysMore = 200, kPerMegapixel = 125;  // (EstimateCardMemory's: ray tracing's own; the pixels' at MSAA 4)
   const double more = (megapixels - 3.69) * kPerMegapixel;
-  char why[400];
+  char why[480];
   if (card <= 0) {
     s.preset = 3;
     s.reason = "the card's memory is not known: High with full textures, the game's own start";
     return s;
   }
-  if (rays && card >= kFull + more + kRaysMore + kSpare) {
+  // the room: what the system grants this program now (its budget, no more than the card's own; it is less while other
+  // programs hold some of the card), else the card's own; a set of settings fits where its need leaves a tenth of that room
+  // spare (for the window, other programs and the cache's least). The budget is a counter's reading (card_memory.cpp: the
+  // first may take a third of a second): read again at most every 2 s, so that a host asking each frame or click pays nothing.
+  const double now = SteadySeconds();
+  if (now - impl_->adviceBudgetAt > 2.0) {
+    uint64_t budgetBytes = 0, usedBytes = 0;
+    impl_->adviceBudgetMB = device->MemoryBudget(&budgetBytes, &usedBytes) && budgetBytes > 0 ? static_cast<double>(budgetBytes) / (1 << 20) : 0;
+    impl_->adviceBudgetAt = now;
+  }
+  const bool budgetKnown = impl_->adviceBudgetMB > 0;
+  const double room = budgetKnown ? std::min(impl_->adviceBudgetMB, card) : card;
+  const double fits = 0.9 * room;
+  const char* roomIs = budgetKnown ? "the system's budget for the game" : "the card's own";
+  if (rays && kFull + more + kRaysMore <= fits) {
     s.preset = 4;
-    snprintf(why, sizeof why, "ray tracing, and %.0f MB of the card's own: Ultra with full textures (a late game holds about %.0f MB at %.1f megapixels; a "
-             "gigabyte to spare)", card, kFull + more + kRaysMore, megapixels);
-  } else if (card >= kFull + more + kSpare) {
+    snprintf(why, sizeof why, "ray tracing, and %.0f MB of room (%s): Ultra with full textures (a late game needs about %.0f MB at %.1f megapixels; a tenth "
+             "to spare)", room, roomIs, kFull + more + kRaysMore, megapixels);
+  } else if (kFull + more <= fits) {
     s.preset = 3;
-    snprintf(why, sizeof why, "%s; %.0f MB of the card's own: High with full textures (a late game holds about %.0f MB at %.1f megapixels; a gigabyte to spare)",
-             rays ? "ray tracing, but not the memory for it beside full textures" : "no ray tracing (Ultra's one look more)", card, kFull + more, megapixels);
-  } else if (card >= kMedium + more + kSpare) {
+    snprintf(why, sizeof why, "%s; %.0f MB of room (%s): High with full textures (a late game needs about %.0f MB at %.1f megapixels; a tenth to spare)",
+             rays ? "ray tracing, but not the room for it beside full textures" : "no ray tracing (Ultra's one look more)", room, roomIs, kFull + more,
+             megapixels);
+  } else if (kMedium + more <= fits) {
     s.preset = 3;
     s.textureLevel = 1;
-    snprintf(why, sizeof why, "%s; %.0f MB of the card's own: High with Medium textures (full ones: a late game holds about %.0f MB at %.1f megapixels, too "
-             "near the card's size; Medium about %.0f MB)", rays ? "ray tracing, but not the memory for it" : "no ray tracing", card, kFull + more, megapixels,
-             kMedium + more);
-  } else if (card >= kLow + more + kSpare) {
+    snprintf(why, sizeof why, "%s; %.0f MB of room (%s): High with Medium textures (full ones: a late game needs about %.0f MB at %.1f megapixels, more "
+             "than fits with a tenth to spare; Medium about %.0f MB)", rays ? "ray tracing, but not the room for it" : "no ray tracing", room, roomIs,
+             kFull + more, megapixels, kMedium + more);
+  } else if (kLow + more <= fits) {
     s.preset = 2;
     s.textureLevel = 2;
-    snprintf(why, sizeof why, "%.0f MB of the card's own: Medium with Low textures (a late game holds about %.0f MB with them at %.1f megapixels)", card,
+    snprintf(why, sizeof why, "%.0f MB of room (%s): Medium with Low textures (a late game needs about %.0f MB with them at %.1f megapixels)", room, roomIs,
              kLow + more, megapixels);
   } else {
     s.preset = 1;
     s.textureLevel = 2;
     s.shadowQuality = 1;
-    snprintf(why, sizeof why, "%.0f MB of the card's own: Low with Low textures and the smallest shadow map (even they hold about %.0f MB at %.1f megapixels)",
-             card, kLow + more, megapixels);
+    snprintf(why, sizeof why, "%.0f MB of room (%s): Low with Low textures and the smallest shadow map (even they need about %.0f MB at %.1f megapixels)", room,
+             roomIs, kLow + more, megapixels);
   }
   s.reason = why;
+  if (streaming) s.reason += "; with texture streaming";
   return s;
 }
 
@@ -2489,6 +2569,16 @@ WorldPicture::PresetSuggestion WorldPicture::SuggestedByMemory() const {
 //  - atmosphere: 68 (v_noatmos 6441); ground_detail: 450 (v_noground 6059; 279 of it textures, the log's count, which follow the
 //    texture detail); weather_effects: 325 (v_noweather 6184; all of it textures: the log counts 458 fewer); surround: 33
 //    (v_nosurround 6476, SETONS_R's sculpted land; a map without one has nothing there).
+//  - [vram101] texture streaming at 512 (2026-12-18, the same setup again with the code of that day, 300 frames, streaming
+//    settled: none still to swap; _scratch/render/t1218/vram101): the textures the log counts keep, High near 5155 -> 3698 and
+//    far 4963 -> 2624 (together 0.625; the card's whole count -1454 and -2337, the mean -1896),
+//    Medium far 1402 -> 910 (0.649; card -494), Low near 547 -> 546 (1: nothing). Only the units' textures are streamed
+//    (textures.cpp, StreamCap / UnitTexture), so the saving is the "textures" part's alone, the ground's and the weather's
+//    stay: textures keeps 1 - 1896 / 4424 = 0.571 at High, 1 - 494 / 1380 = 0.642 at Medium, 1 at Low (the card's whole
+//    saving against the part: the estimate's sum then 4528 against the runs' 4185 / 5278, 2455 against 2613). What is made ahead fills the room the
+//    budget leaves, so it stays at High (near 1232 -> 677, far 1424 -> 1865: the mean 1328 -> 1271, 0.957) and falls at
+//    Medium (far 2603 -> 1449, 0.557); Low not run (its textures are not made smaller: 1). The same day without streaming:
+//    High near 6732 (the November base 6509), far 6522.
 //  - the looks' textures by the texture detail: as the base's (the log's count): Medium 1393 / 4932 = 0.282 (far), Low 545 /
 //    5124 = 0.106 (near).
 // Every m_9000 run of the morning and every run of the afternoon comes within 10 % (most within 2 %), but for the 24 GB one
@@ -2501,6 +2591,8 @@ WorldPicture::CardMemoryEstimate WorldPicture::EstimateCardMemory(const CardMemo
   constexpr double kWorld = 410, kWindowOut = 43.4, kScene = 39.2, kSample = 14.1, kFsr3 = 65.7, kFrameGen = 87.6;
   constexpr double kShadow4096 = 256, kRays = 200, kSoftShadows = 0, kAtmosphere = 68, kSurround = 33;
   constexpr double kGroundOther = 171, kGroundTextures = 279, kWeatherTextures = 325;
+  // [vram101] what texture streaming at 512 keeps of the textures and of what is made ahead, by texture detail
+  static constexpr double kStreamTextures[3] = {0.571, 0.642, 1}, kStreamMadeAhead[3] = {0.957, 0.557, 1};
   CardMemoryEstimate e;
   e.parts.reserve(14);
   double notCounted = 0;  // (the most the parts not measured may be)
@@ -2522,8 +2614,14 @@ WorldPicture::CardMemoryEstimate WorldPicture::EstimateCardMemory(const CardMemo
   const bool frameGeneration = c.frameGeneration && samples == 1;  // (SetFrameGeneration: with MSAA on, nothing)
   const double share = std::clamp(static_cast<double>(c.upscale), 0.25, 1.0);
   const double sceneMegapixels = megapixels * share * share;
-  const double made = c.readAhead ? kMadeAhead[detail] : 0;
-  part("textures", "Textures", kTextures[detail], large, kTextures[detail]);
+  const bool streaming = c.textureStreaming > 0;
+  const double keep = streaming ? kStreamTextures[detail] : 1, keepAhead = streaming ? kStreamMadeAhead[detail] : 1;
+  // [vram101] (a side other than 512, not measured: what streaming saves at 512 counted into the margin)
+  const double streamSide = streaming && c.textureStreaming != 512
+                                ? (1 - keep) * kTextures[detail] + (c.readAhead ? (1 - keepAhead) * kMadeAhead[detail] : 0)
+                                : 0;
+  const double made = c.readAhead ? kMadeAhead[detail] * keepAhead : 0;
+  part("textures", "Textures", kTextures[detail] * keep, large, kTextures[detail] * keep);
   part("made_ahead", "Made ahead (what the armies may build)", made, large, made);
   part("world", "Map, units and effects", kWorld, large, kWorld);
   part("window", "Screen size", megapixels * kWindowOut + sceneMegapixels * kScene, true, 0);
@@ -2542,7 +2640,7 @@ WorldPicture::CardMemoryEstimate WorldPicture::EstimateCardMemory(const CardMemo
   part("ground_detail", "Ground detail", c.groundDetail ? kGroundOther + kGroundTextures * kTextureShare[detail] : 0, true, 0);
   part("weather_effects", "Weather effects", c.weatherEffects ? kWeatherTextures * kTextureShare[detail] : 0, true, 0);
   part("surround", "Land outside the map", c.surround ? kSurround : 0, true, 0);
-  e.marginMB = 0.10 * e.totalMB + notCounted;
+  e.marginMB = 0.10 * e.totalMB + notCounted + streamSide;
   return e;
 }
 
@@ -2567,6 +2665,7 @@ WorldPicture::CardMemoryNow WorldPicture::CardMemory() const {
 }
 
 void WorldPicture::SetTextureDetail(int drop) { impl_->textureDetail = std::clamp(drop, 0, 2); }
+void WorldPicture::SetTextureStreaming(int side) { impl_->textureStreaming = side < 0 ? -1 : side; }  // [streamon]
 
 // [seasons] (kept for the next Open; the open map keeps the season it took)
 void WorldPicture::SetMapOverlay(bool on) { impl_->mapOverlay = on; }

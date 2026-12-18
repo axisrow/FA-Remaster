@@ -322,7 +322,7 @@ const std::vector<const char*>& ConsoleNames() {
         "remaster_sea_sparkle", "remaster_clear_water", "remaster_ship_motion", "remaster_clear_streams", "remaster_ship_waves", "remaster_unit_detail", "remaster_fine_metal", "remaster_cloud_layout", "remaster_storm_clouds", "remaster_night_sky",
         "remaster_menu_background", "remaster_menu_sound", "remaster_haze_mist", "remaster_warpin_colours",
         "remaster_water_mirror", "remaster_wrecks_once_seen", "remaster_allies_pause_marks", "remaster_head_lamp_colour",
-        "remaster_wreck_poses", "remaster_land_mirror", "remaster_contrail_vapour", "remaster_outside_shadows", "remaster_sounds", "remaster_dense_shields", "remaster_light_prototype", "remaster_legacy_campaign"};
+        "remaster_wreck_poses", "remaster_land_mirror", "remaster_contrail_vapour", "remaster_outside_shadows", "remaster_sounds", "remaster_dense_shields", "remaster_light_prototype", "remaster_legacy_campaign", "remaster_texture_streaming"};
     std::sort(all.begin(), all.end(), ConNameLess);
     return all;
   }();
@@ -431,6 +431,9 @@ int l_LooksForTests(lua_State* L) {
   lua_rawset(L, -3);
   lua_pushstring(L, "denseShields");
   lua_pushboolean(L, looks.denseShields);
+  lua_rawset(L, -3);
+  lua_pushstring(L, "textureStreaming");
+  lua_pushboolean(L, looks.textureStreaming);
   lua_rawset(L, -3);
   lua_pushstring(L, "lightPrototype");
   lua_pushnumber(L, looks.lightPrototype);
@@ -1640,7 +1643,7 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
         key == "REMASTER_CLEAR_STREAMS" || key == "REMASTER_SHIP_WAVES" || key == "REMASTER_UNIT_DETAIL" || key == "REMASTER_FINE_METAL" ||
         key == "REMASTER_STORM_CLOUDS" || key == "REMASTER_WRECKS_ONCE_SEEN" || key == "REMASTER_ALLIES_PAUSE_MARKS" ||
         key == "REMASTER_WRECK_POSES" || key == "REMASTER_LAND_MIRROR" || key == "REMASTER_CONTRAIL_VAPOUR" ||
-        key == "REMASTER_OUTSIDE_SHADOWS" || key == "REMASTER_DENSE_SHIELDS" || key == "REMASTER_LEGACY_CAMPAIGN" ||
+        key == "REMASTER_OUTSIDE_SHADOWS" || key == "REMASTER_DENSE_SHIELDS" || key == "REMASTER_LEGACY_CAMPAIGN" || key == "REMASTER_TEXTURE_STREAMING" ||
         key == "REMASTER_NIGHT_SKY") {  // (the renderer's switches: 0 off, 1 on)
       bool& on = key == "REMASTER_ATMOSPHERE"         ? looks.atmosphere
                  : key == "REMASTER_SOFT_SHADOWS"     ? looks.softShadows
@@ -1678,6 +1681,7 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
                  : key == "REMASTER_OUTSIDE_SHADOWS"  ? looks.outsideShadows
                  : key == "REMASTER_DENSE_SHIELDS"    ? looks.denseShields
                  : key == "REMASTER_LEGACY_CAMPAIGN"  ? looks.legacyCampaign
+                 : key == "REMASTER_TEXTURE_STREAMING" ? looks.textureStreaming
                                                       : looks.weatherEffects;
       if (!value.empty()) on = value[0] == '1' || Upper(value).rfind("ON", 0) == 0 || Upper(value).rfind("TRUE", 0) == 0;
       return;
@@ -1750,11 +1754,12 @@ void RunConsoleCommand(lua_State* L, const std::string& text) {
       }
       return;
     }
-    if (key == "REMASTER_MENU_BACKGROUND") {  // (Menu Background: flight, dusk or still; 0 / 1 / 2 too: live)
+    if (key == "REMASTER_MENU_BACKGROUND") {  // (Menu Background: flight, dusk, still or film; 0 / 1 / 2 / 3 too: live)
       const std::string v = Upper(value);
       if (v.rfind("FLIGHT", 0) == 0 || v == "0") looks.menuBackground = 0;
       else if (v.rfind("DUSK", 0) == 0 || v == "1") looks.menuBackground = 1;
       else if (v.rfind("STILL", 0) == 0 || v == "2") looks.menuBackground = 2;
+      else if (v.rfind("FILM", 0) == 0 || v == "3") looks.menuBackground = 3;
       return;
     }
     if (key == "REMASTER_MENU_SOUND") {  // (Menu Battle Sound: off or distant; 0 / 1 too: from the battle's next start)
