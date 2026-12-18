@@ -155,11 +155,10 @@ back by the engine's own `savedgame.lua`: the parent's.)
 
 What does not come back: the Esc menu and the dialogs opened from it (a game saved from the menu is to go on after the
 load); what belongs to the pointer (the unit card under it, the ghost of a building being placed); the objectives' and the
-transmissions' logs; the sounds that were playing, a cue heard once or a voice line; and, with
-the interface hidden at the save, which of the panels under it were collapsed (the game
-keeps no such state then either). The minimap is not put into such a save either: under a hidden interface its window is
-taken in and its state reads as off whatever the player chose; the preference `stratview` holds it, and the loaded game
-makes the minimap by it.
+transmissions' logs; the sounds that were playing, a cue heard once or a voice line; and, with the interface hidden at
+the save, which of the panels under it were collapsed (the game keeps no such state then either). The minimap is not put
+into such a save either: under a hidden interface its window is taken in and its state reads as off whatever the
+player chose; the preference `stratview` holds it, and the loaded game makes the minimap by it.
 
 All of it is put back at the end of the interface's opening animations: the first frame at which the interface is no longer
 hidden after the load (the game's `HideGameUI('off')` sets its flag first and shows every panel in that call). While the
@@ -238,10 +237,11 @@ to 9 (`usercamera.lua`'s `StoredCameraSettings`, in a module a load makes anew);
 for (`diplomacy.lua`), which the simulation tells once at the game's start (`recall.lua`): after a load the diplomacy
 dialog's recall button was enabled where the simulation still gated it. This fork kept the four for a day (its requests
 12 and 14); the author keeps them since his `25b15876`, in his `savedgame.lua` and his hook of `UserMusic.lua`, and his
-`ui/tests/saved_game.lua` checks each. Console variables set in a game hold through a load in the same process. Differences that are none: modules not
-imported yet in the new interface; the start values of caches against used ones (the construction panel's, made anew from
-the selection); `diplomacy.lua`'s `alliedVictory`, true at the interface's start and after a load as the simulation has it
-(`simInit.lua`'s `OnPostLoad` sends it: a player without teammates does not request it). Left as the author has it
+`ui/tests/saved_game.lua` checks each. Console variables set in a game hold through a load in the same process.
+Differences that are none: modules not imported yet in the new interface; the start values of caches against used ones
+(the construction panel's, made anew from the selection); `diplomacy.lua`'s `alliedVictory`, true at the interface's
+start and after a load as the simulation has it (`simInit.lua`'s `OnPostLoad` sends it: a player without teammates does
+not request it). Left as the author has it
 (`docs/ui-saveload.md`: "Lost and not needed"): a sound heard once and a voice line being spoken, and the loop sounds of
 units, which start anew (in the first reading of the day: 27 cues playing before the save, 13 looping; 40 after the load,
 24 looping). The game's own, untouched: the transmissions' log (`transmissionlog.lua`: `OnPostLoad`), the score's data
@@ -259,11 +259,13 @@ move the view at once; `edge` loads it with the pointer telling the interface th
 loading picture, and leaving it as the interface is shown (a full screen's way, without a window: `moho64ui_EdgeScroll`,
 `moho64ui_MouseMove`); `hidden` saves with the minimap on and the interface hidden, shows the interface again, loads that
 save over the running game and, the interface shown once more, compares the values that a save made so keeps (twelve; the
-panels under a hidden interface are not kept). The
-minimap is read only with the interface shown: put into a save made under a hidden interface, it came back as off and
-switched the minimap off after the load, into the profile too (found by a review of 17 December 2026: `hidden` failed on
-that line before the mend and passes after); `left` is the player's own way: a game launched from the skirmish lobby, the
-screen set up and saved, left for the menu, then loaded through the lobby's Load button and its dialog's file picker.
+panels under a hidden interface are not kept). The minimap is read only with the interface shown: put into a save made
+under a hidden interface, it came back as off and switched the minimap off after the load, into the profile too (found by a
+review of 17 December 2026: `hidden` failed on that line before the mend and passes after); `left` is the player's own way:
+a game launched from the skirmish lobby, the screen set up and saved, left for the menu, then loaded through the lobby's
+Load button and its dialog's file picker. Its map is whole, as a player's usually is: the other cases split theirs, and the
+engine's restore of a split screen makes the views anew, unlocked, so the view the game locked itself is read to stay
+locked in `left` alone (with the hook's hold dropped on purpose, it fails on that line).
 Every case that loads waits for the screen to be read again and asks for no difference. The game's speed is among the
 values only where the session's is adjustable (`GameSpeed = "adjustable"` in the session file). `moho64ui` needs the
 variable above in each of these, which are run on a copy of the preferences (`--prefs`; the language `EN`). On 18 December
@@ -272,9 +274,11 @@ his own `ui/tests/edge_pointer.lua` (12 checks) and `ui/tests/sound.lua`, and th
 run in their order (`save`, `load`, `ingame`, `dialog`), which since his changes ask for the split screen's right view, a
 camera spot, the camera positions, the recall's reason and the music with its place — and `--check-lua`: 8,002 files, 0
 failed. (At the sync's first running the four cases that load failed each on the view's lock: the engine's restore of a
-split screen makes the views anew, unlocked; the hook locks the views it finds since.) In the game's window, through the
-launcher, without sound: the menu with the player's own settings, and this check's `load` and `edge`: each
-`TEST done: 0 failed`. The commands:
+split screen makes the views anew, unlocked; the hook locks the views it finds since.) Once more that day, on a build of
+the commit that gives `left` its whole map (a note of the sync's review): the five cases, his four, `edge_pointer` and
+`sound` again, each 0 failed. `--check-lua` was not run again then: what had changed since was this check's script and
+these notes only. In the game's window, through the launcher, without sound: the menu with the player's own settings, and
+this check's `load` and `edge`: each `TEST done: 0 failed`. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
