@@ -11,7 +11,8 @@ the launcher, one line of the README, the lines that make a saved game work on a
 the screen back after a load (below), and the lines that keep a loaded game's view locked until its interface is
 shown (below). What this fork had mended on its own for a day — the pointer nobody reported (his issue 19), the
 music, the other cameras, the camera spots and the recall's reason after a load (his issue 20) — the author mended
-his way on 17 December 2026, and the fork took his at its sync of 18 December 2026.
+his way on 17 December 2026, and the fork took his at its sync of 18 December 2026; his next 103 commits, to
+`1ce7fb33`, came in at the sync of 19 December 2026.
 
 ## What ran on a Mac
 
@@ -84,7 +85,8 @@ for one).
   English captions (seven checks), the game being well. In the file `ScenarioFile` can name another map.
 
 The same day, over the tree of the parent's `main` at `45d29fda` merged into the fork, both builds were made
-again: `moho64` 126 of 126 objects, `moho64ui` 308 of 308 (128 and 310 with the two files of this fork below).
+again: `moho64` 126 of 126 objects, `moho64ui` 308 of 308 (128 and 310 with the two files of this fork below). On 19
+December 2026, over his `1ce7fb33` merged into the fork, both again: 129 of 129 and 329 of 329.
 
 ## Saving a game on a Mac
 
@@ -316,7 +318,9 @@ each run as `load` without a window on that build. With the check's line saying 
 alone, with "the key down for the engine false, the view locked false". With the line in place and
 `moho64ui_WindowFocus(false)` right before it: the case passes, the line reading "the key down for the engine true". In
 the window, through the launcher and without sound, with the check as it is now: `load` and `edge` each ended
-`TEST done: 0 failed`, the arrow's line reading "the key down for the engine true". The commands:
+`TEST done: 0 failed`, the arrow's line reading "the key down for the engine true". On the build of his `1ce7fb33` merged
+into the fork (19 December 2026) all of it once more: the five cases, his four, `edge_pointer`, `sound` and `--check-lua`
+without a window, and the menu, `load` and `edge` in the window through the launcher, each 0 failed. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
@@ -355,7 +359,9 @@ with a control group and its minimap shown ran on from its 13th to its 53rd seco
   lens on: the parent mended that on 13 December 2026 (`cb5a34b1`: the bloom read another picture's alpha), after
   this fork's last sync; the sync of 16 December 2026 brought the mend in, and the land is drawn since.
 - **The menu is on a black ground**: since the parent's newer commits its flight goes over
-  `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps (the log's warning says so).
+  `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps (the log's warning says so). That map is the
+  author's own remake of Seton's Clutch, not released when this was written: it is to come with the first release as the
+  pack "Maps SETONS_R" (`ui/tools/package.py`), so there is nowhere to take it from yet.
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
