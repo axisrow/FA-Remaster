@@ -303,7 +303,20 @@ split screen makes the views anew, unlocked; the hook locks the views it finds s
 `edge_pointer` and `sound` again, each 0 failed; and `left` once with the hook's hold dropped on purpose, red on the view's
 lock alone. `--check-lua` was not run again then: what had changed since was this check's script and these notes only. In
 the game's window, through the launcher, without sound: the menu with the player's own settings, and this check's `load`
-and `edge`: each `TEST done: 0 failed`. The commands:
+and `edge`: each `TEST done: 0 failed`. On the build of the merged `main` (`93868482`, 19 December 2026) the five cases,
+his four, `edge_pointer`, `sound` and `--check-lua` once more without a window, each 0 failed; in the window the menu and
+this check's `load` and `edge` — and one run of `edge` failed on its arrow's line alone and passed at its repeat. That
+run's log could not say why: the line read only "got false, want true". Its cause is not read from the run but taken from
+a copy of the check that fails the same way. The engine's rule (`KeyIsDown`): a key is down only while the game's window
+is in front; with the window said not to be in front (`moho64ui_WindowFocus(false)`, as a live window tells the engine
+when the player goes to another program) the arrow does not move the view. So the check says its window is in front
+before the arrow is pressed (`moho64ui_WindowFocus(true)`): it is a check of the view's lock and the screen, not of where
+the player is. And the arrow's line names what the engine saw while the key was held. Two controls, copies of the check,
+each run as `load` without a window on that build. With the check's line saying `false`: the case fails on that line
+alone, with "the key down for the engine false, the view locked false". With the line in place and
+`moho64ui_WindowFocus(false)` right before it: the case passes, the line reading "the key down for the engine true". In
+the window, through the launcher and without sound, with the check as it is now: `load` and `edge` each ended
+`TEST done: 0 failed`, the arrow's line reading "the key down for the engine true". The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
