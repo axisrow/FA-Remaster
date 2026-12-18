@@ -242,8 +242,29 @@ the selection); `diplomacy.lua`'s `alliedVictory`, true at the interface's start
 (`docs/ui-saveload.md`: "Lost and not needed"): a sound heard once and a voice line being spoken, and the loop sounds of
 units, which start anew (in the first reading of the day: 27 cues playing before the save, 13 looping; 40 after the load,
 24 looping). The game's own, untouched: the transmissions' log (`transmissionlog.lua`: `OnPostLoad`), the score's data
-(`scoreaccum.lua`: `OnFullSync`) and the build templates, in the profile's preferences. Not checked: the sky (`skyNow_`)
-after a load, a late game, a game with mods.
+(`scoreaccum.lua`: `OnFullSync`) and the build templates, in the profile's preferences.
+
+**The sky after a load** (read on 18 December 2026). The sky is the session's own (`GameSession::Sky`: the hour the game
+starts at, a day's length in game seconds, the weather; the lobby's `RemasterDayStart`, `RemasterDayLength`,
+`RemasterWeather`). The renderer reckons the hour from the game's tick alone (`render/world_picture.cpp`: the day's start and
+the tick over the day's length) and the weather from the game's time (`render/world.cpp`: `WeatherAt`), and a loaded game
+reads the day's options from the save's header (`LaunchSaved`): so the sky after a load is what it was at that tick. Read in
+the game's window with pictures of the game itself (`moho64ui_ReportPicture('take')`, then `moho64ui_Report`: a zip with
+`screenshot.jpg` in it), a session whose day lasts two minutes beside, the camera put in one place. In the original look
+(`remaster_look = "original"`, the player's own) the day does not move at all: the pictures at three in the afternoon, at
+midnight and after the load were one. In the remastered look the afternoon is lit, midnight is dark before the save and dark
+after the load from the main menu in a new start of the program, and with rain for the weather it is falling before the save
+and after. The engine's line, "the day starts at 9.00 h, a day takes 120 game seconds, weather …", was the same in the first
+game and in the loaded one. Not kept: what the weather has done to the surfaces by then (the ground's wetness, snow lying),
+which the renderer adds up and begins anew.
+
+**A late game** (the same day). Without a window: two AIs of one strength in different teams, their commanders kept from
+dying (a script of the simulation's side, with cheats on), an hour of it at game speed 10, which ran a hundred ticks a second
+to the end. Saved at its fiftieth minute, with 924 units in it: 231.7 MB in 0.95 s. Read at its sixtieth minute by a thread
+of the simulation at that one tick, every unit of every army (its army, id, kind, place, health): one checksum, 385875968, in
+the game never saved, in the game loaded over the running one (2.99 s) and in that save loaded from the main menu in a new
+start of the program (4.24 s). The screen read again after each load: no difference. Not checked: a game with mods, the
+remastered sounds where another wave takes the original's place.
 
 The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
 game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split with the right view's
