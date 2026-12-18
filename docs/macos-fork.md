@@ -252,19 +252,22 @@ reads the day's options from the save's header (`LaunchSaved`): so the sky after
 the game's window with pictures of the game itself (`moho64ui_ReportPicture('take')`, then `moho64ui_Report`: a zip with
 `screenshot.jpg` in it), a session whose day lasts two minutes beside, the camera put in one place. In the original look
 (`remaster_look = "original"`, the player's own) the day does not move at all: the pictures at three in the afternoon, at
-midnight and after the load were one. In the remastered look the afternoon is lit, midnight is dark before the save and dark
-after the load from the main menu in a new start of the program, and with rain for the weather it is falling before the save
-and after. The engine's line, "the day starts at 9.00 h, a day takes 120 game seconds, weather …", was the same in the first
-game and in the loaded one. Not kept: what the weather has done to the surfaces by then (the ground's wetness, snow lying),
-which the renderer adds up and begins anew.
+midnight and after the load were one. In the remastered look, with the weather's effects on (the option
+`remaster_weather_effects = 1`, which the presets up to Medium keep off), the afternoon is lit, midnight is dark before
+the save and dark after the load from the main menu in a new start of the program, and with rain for the weather it is
+falling before the save and after. The engine's line, "the day starts at 9.00 h, a day takes 120 game seconds, weather …",
+was the same in the first game and in the loaded one. Not kept, by the renderer's code (`render/world.cpp`:
+`World::AdvanceWeather`) and not looked for in the window: what the weather has done to the surfaces by then (the
+ground's wetness, snow lying), which the renderer adds up and begins anew.
 
 **A late game** (the same day). Without a window: two AIs of one strength in different teams, their commanders kept from
-dying (a script of the simulation's side, with cheats on), an hour of it at game speed 10, which ran a hundred ticks a second
-to the end. Saved at its fiftieth minute, with 924 units in it: 231.7 MB in 0.95 s. Read at its sixtieth minute by a thread
-of the simulation at that one tick, every unit of every army (its army, id, kind, place, health): one checksum, 385875968, in
-the game never saved, in the game loaded over the running one (2.99 s) and in that save loaded from the main menu in a new
-start of the program (4.24 s). The screen read again after each load: no difference. Not checked: a game with mods, the
-remastered sounds where another wave takes the original's place.
+dying (a script outside the repository, run in the simulation with cheats on), an hour of the game at game speed 10, which
+ran a hundred ticks a second to the end. Saved at its fiftieth minute: 231.7 MB in 0.95 s. Read at its sixtieth minute by a
+thread of the simulation at that one tick (a script outside the repository too), every unit of every army (its army, id,
+kind, place, health): 924 units, one checksum, 385875968, in the game never saved, in the game loaded over the running one
+(2.99 s) and in that save loaded from the main menu in a new start of the program (4.24 s). The screen read again after
+each load: no difference. Not checked: a game with mods, the remastered sounds where another wave takes the original's
+place.
 
 The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
 game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split with the right view's
