@@ -10,8 +10,9 @@
 --            heading and pitch among them), which are kept in the preferences; quick-saved
 --   load:    the front end (--stage frontend --lua ... --game-lua ...): that save loaded, the screen's edge set to move
 --            the view (moho64ui_EdgeScroll) and the mouse never telling the interface where it is. Until the interface is
---            shown the view is locked, as the game locked it, and let go then; once the screen is put back the values are
---            read again, each compared with the one before the save; an arrow key moves the view at once
+--            shown the view is locked (by the hook's lines: the engine's restore of a split screen has made the views
+--            anew) and let go then; once the screen is put back the values are read again, each compared with the one
+--            before the save; an arrow key moves the view at once
 --   edge:    as load, with the pointer telling the interface that it lies at the screen's left edge from the load on
 --            (moho64ui_MouseMove: a full screen's way, without a window): under the loading picture the camera does not
 --            move; the pointer leaving the edge as the interface is shown, the camera is where it was saved

@@ -274,11 +274,12 @@ his own `ui/tests/edge_pointer.lua` (12 checks) and `ui/tests/sound.lua`, and th
 run in their order (`save`, `load`, `ingame`, `dialog`), which since his changes ask for the split screen's right view, a
 camera spot, the camera positions, the recall's reason and the music with its place — and `--check-lua`: 8,002 files, 0
 failed. (At the sync's first running the four cases that load failed each on the view's lock: the engine's restore of a
-split screen makes the views anew, unlocked; the hook locks the views it finds since.) Once more that day, on a build of
-the commit that gives `left` its whole map (a note of the sync's review): the five cases, his four, `edge_pointer` and
-`sound` again, each 0 failed. `--check-lua` was not run again then: what had changed since was this check's script and
-these notes only. In the game's window, through the launcher, without sound: the menu with the player's own settings, and
-this check's `load` and `edge`: each `TEST done: 0 failed`. The commands:
+split screen makes the views anew, unlocked; the hook locks the views it finds since.) Once more that day, on the build of
+`a2efacf3d55b` (a note of the sync's review; the commit before it gives `left` its whole map): the five cases, his four,
+`edge_pointer` and `sound` again, each 0 failed; and `left` once with the hook's hold dropped on purpose, red on the view's
+lock alone. `--check-lua` was not run again then: what had changed since was this check's script and these notes only. In
+the game's window, through the launcher, without sound: the menu with the player's own settings, and this check's `load`
+and `edge`: each `TEST done: 0 failed`. The commands:
 
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
              --game-lua ui/tests/saved_screen.lua --frames 200000 --log screen-save.log -- /savecase save
