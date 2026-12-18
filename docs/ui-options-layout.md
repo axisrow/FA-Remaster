@@ -71,6 +71,10 @@ The 42 Video options (type, default; "preset" = one of the 30 keys `remasterPres
 | 30 | Scorch Glow | remaster_scorch | toggle | Soft | no |
 | 31 | Ocean Glitter | remaster_ocean_glitter | toggle | On | yes |
 | 32 | Sea Sparkle | remaster_sea_sparkle | toggle | Off | yes |
+| 32a | Clear Water (2026-12-16) | remaster_clear_water | toggle | On | no |
+| 32b | Ship Motion (2026-12-17) | remaster_ship_motion | toggle | On | no |
+| 32c | Ship Waves (2026-12-17) | remaster_ship_waves | toggle | On | no |
+| 32d | Clear Streams (2026-12-17) | remaster_clear_streams | toggle | On | no |
 | 33 | Close-up Detail | remaster_unit_detail | toggle | On | yes |
 | 34 | Shore Soak | remaster_shore_soak | toggle | On | yes |
 | 35 | Shield Bending | remaster_shield_bend | toggle (3) | Subtle | yes |
@@ -561,7 +565,7 @@ another one).
 
 A toggle in the Remastered tab's section Units & Readability, after Close-up Detail (`remaster_fine_metal`, console the
 same; ON by default since Chris's word of 2026-12-09; in the preset levels as Close-up Detail: off at Off, on from Low).
-The tab has 62 rows with it.
+The tab had 62 rows with it (63 since Dense Branch Shields, 2026-12-16).
 
 On: a brushed grain and sparse small scratches on units' bare metal, seen only close up, none at play zoom (Takumi's
 F7 C). Off is the picture as before. The renderer's switch is `World::unitFineMetal` (0 or 1 from here; it takes up to
@@ -571,3 +575,63 @@ zoom, and Chris said (2026-12-09): "Turn it on by default".
 
 Tests: `lobby.lua` (on unless chosen, on in the program at the start, the five preset levels; switched off in the menu
 it reaches the program, the console's `remaster_fine_metal 1` turns it on; the rows' count).
+
+## "Dense Branch Shields" (built 2026-12-16; Astra's integration, the inventory's row T53, render f8c1a711 [densebranch])
+
+**Dense Branch Shields** (`remaster_dense_shields`, console the same; ON by default since 12-16, see Default; the Remastered tab's Effects &
+Battle, after Shield Bending): where a Cybran shield bubble is hit, its pattern is drawn as Astra's dense branches (her pass74),
+spliced into the shields' shader by the renderer (`render::denseBranchShields`).
+- **When it takes effect:** when the window's picture is made, before the shields' pipelines are. A change shows from
+  the next map, the way anti-aliasing does: `EnsureWindowPicture` remakes the picture when no game's world shows in it.
+  The menu flight's world is not handed over to a game when the value differs (`KeepMenuMap`). The picture of the game's
+  own (no window, `--gdi`) takes it the same way as the samples.
+  The shader cache is keyed by the whole source, so neither state can pick up the other's entries (the renderer, 12-16).
+- **Default:** ON. Chris, 12-16 (via the engine, verbatim): "For dense branch for shield that should be on since it's
+  apart of shield effects and each faction has that. Like uef hex and what not." Off is the earlier pattern. The renderer's
+  own default (`render::denseBranchShields`, render d094a5a3: the viewer and the map tool) matches. Cost (the renderer's
+  card6, a Cybran shield hit every 0.3 s at 1080p): the shields' pass differs by under 0.01 ms on vs off (0.019-0.027 ms),
+  so it stays on at every preset level, Low included.
+- **In no preset level.**
+
+Tests: `options_tabs.lua` (on at first since 12-16, off before; the console switches the program's setting off and on) and the rows' count, now 63.
+Cinematic lighting follows as a row of its own once the renderer's `render::SetCinematic` / `render::CinematicAir` are in
+(its look is more than the shader splice: the sky tables and Astra's air too).
+
+## "Lighting Prototype (Astra)" (built 2026-12-16; the renderer's request 96, render c775dc65 [lightproto])
+
+Chris, 2026-12-16: "have it be a option I can mess with in game ... add these as astras as a new cinematic prototype so
+when I do the big test I get another look".
+**Lighting Prototype (Astra)** (`remaster_light_prototype`, console the same with off|cinematic|setons or 0|1|2; OFF by
+default; Sky & Light, last; in no preset):
+- **Off:** ours.
+- **Cinematic:** her cinematic lighting, sky from tables and air, on every map.
+- **Cinematic + Seton's Light:** that, and on SETONS_R her own light (planet light, sky fill, haze, sun shafts, her ground
+  materials' light set). Her Seton's map itself becomes the only SETONS_R look in the game (Chris, via visuals and the
+  renderer, 12-16), so it isn't a choice here.
+
+How it is taken, as Dense Branch Shields:
+- `render::SetLightPrototype` sets the renderer's switches before the window's picture's pipelines are made.
+- `WorldPicture::SetLightPrototype` puts her sky and air on the picture's worlds. With Off it is not called (-1: the
+  worlds' sky and air as ever).
+- A change remakes the picture from the next map. The menu flight's world is not handed to a game when the value differs.
+- The game's own picture (no window, `--gdi`) takes it as the samples do.
+- The menu flight's kept first frame is keyed by it when it isn't Off, so Off keeps the key as before.
+
+Her air shows only with the Atmosphere on. Tests: `options_tabs.lua` (off at first; by name and number) and the rows' count, now 64.
+
+## "Legacy Campaign Look" (built 2026-12-16; the renderer's [legacycampaign], render ba0440d4)
+
+Chris, 12-16 (via the engine): "Campaign will still have legacy naturally as an option ... our remaster is the default
+when you play with the legacy being something you have to manually enable."
+**Legacy Campaign Look** (`remaster_legacy_campaign`, console the same, 0|1; OFF by default; Ground & Weather, after
+Season; in no preset): on, the campaign's maps (`/maps/scca_*`, `/maps/x1ca_*`) are drawn in the original's own look,
+without the remastered surround and its drawn-only props, the map's overlay or its remapped ground. Units and effects stay
+remastered. The renderer's proof: with every remaster file mounted and the switch on, Mission 1 equals the stock map to the
+pixel at Astra's 8 cameras.
+- **When it takes effect:** each map takes `render::legacyCampaignLook` as it is begun (`WorldPicture::BeginMap` captures
+  it; `Open` too). The ui sets it on the main thread just before every `BeginMap` of the window's picture, before the
+  game's own read-back picture opens, and in `beginBackdrop`. No picture is remade, so a change shows from the next map.
+  `KeepMenuMap` needs no check: it hands over only the Seton's flight, never a campaign map.
+- **Default:** off (the remaster).
+
+Tests: `options_tabs.lua` (off at first; on and off by the console), `keys.lua` (the `remaster_l` names) and the rows' count, now 69 (Clear Water 2026-12-16, the three after it 2026-12-17).

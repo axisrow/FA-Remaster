@@ -35,6 +35,7 @@ struct LoadTestSetup {
   std::vector<std::string> maps;
   uint32_t seed = 0;
   bool prepareSession = false;
+  int switchLooks = 0, switchTimes = 0;  // [lookswap] --switch-looks <frames>,<times>: on the first map opened behind, clear water and streams switched
   bool loadDay = false;       // [session] --load-day: with --load-day-after, the day given to its warm frames (SetLoadDayAndWeather)
   // [firststart] --shader-cache <folder>: where the picture's device keeps its compiled shaders ("": the player's own), so
   // that the shaders the interface's way of opening a map makes (no map first, maps opened behind) can fill a folder
@@ -43,6 +44,10 @@ struct LoadTestSetup {
   // default (their shaders are their own for every kind of surface)
   bool temporalUpscale = false;
   float upscale = 1;
+  // [takewarm] --load-takeover <bundles>: after the first map, its world taken over by a game with these looks (RestartMap, as
+  // the interface takes the menu's flight's); --load-takeover-cold: without WarmShown first (as it was until 2026-12-17)
+  std::string takeover;
+  bool takeoverCold = false;
   bool dayAfterSwap = false;  // [session] --load-day-after: --time-of-day given to <map> only after its swap (the interface's way today)
 };
 

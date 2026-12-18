@@ -67,7 +67,7 @@ struct MapData;
 struct Model;
 
 // The water's pass binds its own textures t0 to t8 (water.cpp); the shore field is the next of its own, t9. (Not a new
-// shared slot: both backends have 44, t0 to t43, and in the Vulkan backend a t44 would take the binding of b0.)
+// shared slot: the backends' t0 to t45 are the frame's and the passes', gfx.h kTextureSlots.)
 inline constexpr int kSurfFieldSlot = 9;
 
 // HLSL: the water's modern shader takes it when built with SURF (after the view's and the lighting's blocks, before
@@ -360,6 +360,9 @@ SurfWet SurfWetAt(float2 xz, float y, float level, float2 mapSize, float4 area, 
   }
   s.film = h <= 0 ? 1 : found ? exp(-since * kSurfFilmDrains) : 0;  // (under the water's level: bared by a trough a moment)
   s.wet = max(s.wet, s.film);
+  // [cliffline] (it lies on a beach; off a rock face it has run at once. A full one on a cliff that faces away from the eye
+  // mirrored the sky at its strongest, a pale ruled line along the cliff's foot. Whole up to 32 degrees, none from 53 on)
+  s.film *= smoothstep(0.6, 0.85, s.up.y);
   return s;
 }
 

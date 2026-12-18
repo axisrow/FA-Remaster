@@ -10,6 +10,8 @@
 #include "json.h"
 #include "lighting.h"
 #include "png.h"
+#include "setons_astra_ground.h"  // [setonsastra]
+#include "setons_astra_look.h"    // [setonsv123]
 #include "terrain.h"
 #include "log_print.h"  // [logsink] (the last include: its printf / fprintf macros)
 
@@ -679,6 +681,19 @@ std::vector<int> Cuts(int m0, int m1, int last, int cell) {
   return out;
 }
 
+// The detail look's shader ([snowsur] `snow`: the variant that holds the ground's snow), with [setonsastra] Astra's SETONS_R's
+// ground (`astra`: World::astraMap) and [setonsv123] her second part's where it was read (`v123`).
+std::string DetailSource(bool snow, bool astra, const AstraLook* v123) {
+  std::string source = snow ? std::string("#define SURROUND_DETAIL 1\n#define SURROUND_SNOW 1\n") + kSurMatt + Terrain::SnowStatics() + kViewShaderBlock +
+                                  kLightingShaderBlock + kShader
+                            : std::string("#define SURROUND_DETAIL 1\n") + kSurMatt + kViewShaderBlock + kLightingShaderBlock + kShader;
+  ApplySetonsAstraSurround(&source, astra, v123);  // [setonsastra] (nothing when off)
+  return source;
+}
+
+// [setonsv123] Her look where her SETONS_R's second part was read (World::astraSetons), else null.
+const AstraLook* V123Look(const Surround& s) { return s.astraMap && s.astraSetons && s.astraSetons->on() ? &s.astraSetons->look : nullptr; }
+
 }  // namespace
 
 void Surround::Forget() {
@@ -775,10 +790,24 @@ bool Surround::Open(const MapData& map, const std::string& json, const ReadFn& r
 
   if (!root["decor"].StringOr("").empty()) asCame_ = raw;  // (the detail look: the scenery's footing, JoinMoved)
   // joined to the map: the map's own heights inside its square, and over the first `seam` world units outside the edge
+  // (or the json's join, [m1join] below)
   // from the map's edge height over into its own
   float highest = 0, mapHighest = 0;
   for (uint16_t h : map.heights) mapHighest = std::max(mapHighest, static_cast<float>(h) * map.heightScale);
-  const float join = std::max(seam, 0.0f);
+  // [m1join] Astra's join (Mission 1): the json may widen it ("join_width"), vary it along the edge by a fixed wave
+  // ("join_variation", a share of the width either way) and take the map's edge height as an average along the edge
+  // over a share of the distance out ("join_spread"), so the step at the edge is eased over a wavy band, not a ruler
+  // line. Without the keys: `seam`, no wave, the edge height under the place, as before. The wave is read at the
+  // nearest point of the edge, so it changes along the edge only (outward the blend only rises); in the corners the
+  // two edges' averages are blended by direction, so they meet the strips either side without a step.
+  auto key = [&](const char* name, double fallback, double lo, double hi) {  // (clamped as a double, then made a float)
+    const double v = part[name].NumberOr(fallback);
+    return static_cast<float>(std::clamp(std::isfinite(v) ? v : fallback, lo, hi));
+  };
+  const float join = key("join_width", std::max(seam, 0.0f), 0.0, std::max(192.0, static_cast<double>(seam)));
+  const float joinWave = key("join_variation", 0, 0.0, 0.55);
+  const float joinSpread = key("join_spread", 0, 0.0, 1.0);
+  auto rim = [&](float a, float b) { return map.Height(std::clamp(a, 0.0f, W), std::clamp(b, 0.0f, H)); };
   for (int j = 0; j < samples; ++j) {
     const float z = oz + static_cast<float>(j) * step;
     uint16_t* row = raw.data() + static_cast<size_t>(j) * static_cast<size_t>(samples);
@@ -787,9 +816,27 @@ bool Surround::Open(const MapData& map, const std::string& json, const ReadFn& r
       const float dx = std::max({-x, x - W, 0.0f}), dz = std::max({-z, z - H, 0.0f});
       const float out = std::sqrt(dx * dx + dz * dz);
       float h = static_cast<float>(row[i]) * unit;
-      if (out < join || out <= 0) {
-        const float edge = map.Height(std::clamp(x, 0.0f, W), std::clamp(z, 0.0f, H));
-        float t = join > 0 ? std::clamp(out / join, 0.0f, 1.0f) : 0;
+      if (out < join * (1 + joinWave) || out <= 0) {
+        float local = join;
+        const float ex = std::clamp(x, 0.0f, W), ez = std::clamp(z, 0.0f, H);  // the nearest point of the edge
+        if (out > 0 && joinWave > 0) {
+          const float wave = 0.51f * std::sin(ex * 0.034f + ez * 0.029f) + 0.31f * std::sin(ex * 0.093f - ez * 0.081f) +
+                             0.18f * std::cos(ex * 0.143f + ez * 0.16f);
+          local = join * (1 + joinWave * wave);
+        }
+        float edge = rim(x, z);
+        if (joinSpread > 0 && out > 0 && out < local) {  // a 9-tap tent along the edge, +-`joinSpread * out`
+          const float width = joinSpread * out;
+          auto tent = [&](float ax, float az) {
+            float sum = 0;
+            for (int q = -4; q <= 4; ++q) sum += rim(ex + ax * 0.25f * static_cast<float>(q), ez + az * 0.25f * static_cast<float>(q)) * static_cast<float>(5 - std::abs(q));
+            return sum / 25.0f;
+          };
+          if (dz <= 0) edge = tent(0, width);       // west or east of the map: along z
+          else if (dx <= 0) edge = tent(width, 0);  // north or south: along x
+          else edge = (dx * tent(0, width) + dz * tent(width, 0)) / (dx + dz);  // a corner: each side's, by direction
+        }
+        float t = local > 0 ? std::clamp(out / local, 0.0f, 1.0f) : 0;
         t = t * t * (3 - 2 * t);
         h = edge + (h - edge) * t;
         row[i] = static_cast<uint16_t>(std::clamp(std::lround(h / unit), 0L, 65535L));
@@ -973,7 +1020,8 @@ void Surround::Prepare(gfx::Device* device, bool on, Terrain& terrain, BeyondLan
     }
   }
   if (!made_) {
-    Make();
+    // [setonsastra] (passed in: Make may run on the loading thread for a map warming behind)
+    Make(astraMap);
     made_ = true;
   }
   // (the detail look) with the map's ground's masks, unless the block-out is asked for: its pipeline made the first time
@@ -983,7 +1031,7 @@ void Surround::Prepare(gfx::Device* device, bool on, Terrain& terrain, BeyondLan
   if (!masks_.empty() && !blockOut && masksTexture_) {
     if (!detailTried_) {
       detailTried_ = true;
-      const std::string source = std::string("#define SURROUND_DETAIL 1\n") + kSurMatt + kViewShaderBlock + kLightingShaderBlock + kShader;
+      const std::string source = DetailSource(false, astraMap, V123Look(*this));  // [setonsastra] [setonsv123]
       gfx::PipelineDesc pd;
       pd.name = "the map's surround, in the map's layers";
       pd.vertexSource = pd.pixelSource = source;
@@ -1015,7 +1063,7 @@ void Surround::Prepare(gfx::Device* device, bool on, Terrain& terrain, BeyondLan
 // What is drawn, made for the surround read (Open) the first time it is wanted: its heights as a texture with smaller
 // levels, and its ground in parts of 64 samples, each at one fineness by how far from the map it lies, with a skirt
 // round it; then the curtain along the map's four edges.
-void Surround::Make() {
+void Surround::Make(bool astraSeams) {
   const auto started = std::chrono::steady_clock::now();
   const int n = samples_;
   {  // the texture: each smaller level the mean of four of the one before
@@ -1105,6 +1153,21 @@ void Surround::Make() {
       if (away >= reach_) continue;  // (lost in the distance there, wholly)
       const int stride = away < 128 ? 1 : away < 384 ? 2 : away < 768 ? 4 : 8;
       const std::vector<int> xs = Stops(i0, i1, stride), zs = Stops(j0, j1, stride);
+      // [setonsastra] (Astra's SETONS_R: astraMap) Match fine perimeter vertices to the actual straight edge of the adjacent
+      // coarse triangle. The original heights and the vertices along the playable map stay unchanged.
+      int west = stride, east = stride, north = stride, south = stride;
+      if (astraSeams) {
+        auto spacing = [&](int a, int b, int c, int d) {
+          const float u = static_cast<float>(std::max({mx0-b,a-mx1,0}))*step_;
+          const float v = static_cast<float>(std::max({mz0-d,c-mz1,0}))*step_;
+          const float r = std::sqrt(u*u + v*v);
+          return r < 128 ? 1 : r < 384 ? 2 : r < 768 ? 4 : 8;
+        };
+        west = cx ? spacing(cutsX[cx-1], i0, j0, j1) : stride;
+        east = cx+2 < cutsX.size() ? spacing(i1, cutsX[cx+2], j0, j1) : stride;
+        north = cz ? spacing(i0, i1, cutsZ[cz-1], j0) : stride;
+        south = cz+2 < cutsZ.size() ? spacing(i0, i1, j1, cutsZ[cz+2]) : stride;
+      }
       const float drop = std::max(3.0f, 1.5f * static_cast<float>(stride) * step_);
       Part part;
       part.first = static_cast<uint32_t>(list.size());
@@ -1113,7 +1176,19 @@ void Surround::Make() {
       const uint32_t nx = static_cast<uint32_t>(xs.size()), nz = static_cast<uint32_t>(zs.size());
       for (int j : zs)
         for (int i : xs) {
-          const float y = height(i, j);
+          float y = height(i, j);
+          if (astraSeams) {  // [setonsastra]
+            const int across = i==i0 ? west : i==i1 ? east : stride;
+            const int along = j==j0 ? north : j==j1 ? south : stride;
+            if (across > stride && j>j0 && j<j1) {
+              const int a=j0+(j-j0)/across*across, b=std::min(a+across,j1);
+              y=height(i,a)+(height(i,b)-height(i,a))*(static_cast<float>(j-a)/(b-a));
+            }
+            if (along > stride && i>i0 && i<i1) {
+              const int a=i0+(i-i0)/along*along, b=std::min(a+along,i1);
+              y=height(a,j)+(height(b,j)-height(a,j))*(static_cast<float>(i-a)/(b-a));
+            }
+          }
           low = std::min(low, y);
           high = std::max(high, y);
           point(origin_[0] + static_cast<float>(i) * step_, y, origin_[1] + static_cast<float>(j) * step_);
@@ -1216,8 +1291,7 @@ void Surround::Draw(const View& view) {
   if (detailed && view.constants.weather[1] > 0 && terrain_->BindSnow(&snow, kMudSlot, kMudSlot + 1)) {
     if (!detailSnowTried_) {
       detailSnowTried_ = true;
-      const std::string source = std::string("#define SURROUND_DETAIL 1\n#define SURROUND_SNOW 1\n") + kSurMatt + Terrain::SnowStatics() + kViewShaderBlock +
-                                 kLightingShaderBlock + kShader;
+      const std::string source = DetailSource(true, astraMap, V123Look(*this));  // [setonsastra] [setonsv123]
       gfx::PipelineDesc pd;
       pd.name = "the map's surround, in the map's layers, under snow";
       pd.vertexSource = pd.pixelSource = source;
@@ -1236,6 +1310,7 @@ void Surround::Draw(const View& view) {
       device_->SetTexture(kMudSlot + 1, {});
     }
   }
+  bool rock = false;  // [setonsv123]
   if (detailed) {
     device_->SetPipeline(snowed ? detailSnow_ : detail_);
     detailed = terrain_->BindLayers(&tiles);
@@ -1290,6 +1365,8 @@ void Surround::Draw(const View& view) {
     device_->SetTexture(1, masksTexture_);
     device_->SetTexture(4, forestTexture_ ? forestTexture_ : texture_);
     device_->SetTexture(5, masks2Texture_ ? masks2Texture_ : masksTexture_);
+    rock = V123Look(*this) != nullptr;  // [setonsv123] her rock paint (let go of after the drawing)
+    if (rock) device_->SetTexture(kAstraRockSlot, astraSetons->rock);
   } else {
     device_->SetPipeline(pipeline_);
     device_->SetConstants(0, &view.constants, sizeof view.constants);
@@ -1318,6 +1395,7 @@ void Surround::Draw(const View& view) {
     device_->SetTexture(kMudSlot, {});
     device_->SetTexture(kMudSlot + 1, {});
   }
+  if (rock) device_->SetTexture(kAstraRockSlot, {});  // [setonsv123] (as the mud's)
 }
 
 }  // namespace render

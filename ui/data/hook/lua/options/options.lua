@@ -364,6 +364,24 @@ local looks = {
         },
     },
     {
+        -- the renderer's render::SetLightPrototype and WorldPicture::SetLightPrototype (its request 96, render c775dc65
+        -- [lightproto]; Chris 2026-12-16: "add these as astras as a new cinematic prototype so when I do the big test I
+        -- get another look"). Taken when the window's picture is made: from the next map. Off unless chosen; in no preset.
+        title = "Lighting Prototype (Astra)",
+        key = 'remaster_light_prototype',
+        tip = "Astra's lighting, a prototype to compare with ours. Cinematic: her lighting on every map. Cinematic + Seton's Light: Cinematic, and on Seton's Clutch her own light: sun, sky fill, haze and sun shafts. Off: as before. Applies from the next map.",
+        type = 'toggle',
+        default = 0,
+        set = Look("remaster_light_prototype"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "Cinematic", key = 1 },
+                { text = "Cinematic + Seton's Light", key = 2 },
+            },
+        },
+    },
+    {
         -- the renderer's World::stormCells (render 309e718, its request 57; Chris 2026-11-06: "Yes, keep it")
         title = "Storm Clouds",
         key = 'remaster_storm_clouds',
@@ -645,6 +663,23 @@ local looks = {
         },
     },
     {
+        -- the renderer's render::legacyCampaignLook ([legacycampaign], ba0440d4; taken by each map as it is begun: from
+        -- the next map). Chris 12-16: the campaign's remaster is the default, its original look only when a player
+        -- turns it on. In no preset.
+        title = "Legacy Campaign Look",
+        key = 'remaster_legacy_campaign',
+        tip = "The campaign's maps in their original look: their own ground, props and light, without the remastered surroundings. Units and effects stay remastered. Off: the campaign's remastered maps. Applies from the next map.",
+        type = 'toggle',
+        default = 0,
+        set = Look("remaster_legacy_campaign"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
         -- the renderer's battle looks as one setting (agreed 2026-10-18): World's blastWaves, blastDust, blastDebris, litSmoke, smokeShadows, heatShimmer, unitScars
         title = "Battle Effects",
         key = 'remaster_battle_effects',
@@ -820,6 +855,66 @@ local looks = {
         },
     },
     {
+        -- the renderer's Water::clearWater (Chris, 2026-12-16: the new water by default, the old one kept as a choice)
+        title = "Clear Water",
+        key = 'remaster_clear_water',
+        tip = "Clearer shallows you can see the bed through. With Weather Effects on, also the waves' net of light on the bed, calmer and rougher lanes along the wind, and short waves crossing. Off: the water as it was before.",
+        type = 'toggle',
+        default = 1,
+        set = Look("remaster_clear_water"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
+        -- the renderer's World::shipMotion (its request 98; Chris, 2026-12-16: on by default, with a switch back)
+        title = "Ship Motion",
+        key = 'remaster_ship_motion',
+        tip = "Ships swing after the waves, lean in their turns and answer their guns and hits. A look only: nothing aims or moves differently. Needs Weather Effects. Off: ships lie on the waves as they did before.",
+        type = 'toggle',
+        default = 1,
+        set = Look("remaster_ship_motion"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
+        -- the renderer's World::streams.clear (its request 98; Chris, 2026-12-16: on by default, with a switch back)
+        title = "Clear Streams",
+        key = 'remaster_clear_streams',
+        tip = "Streams you can see the gravel through, with wet, uneven banks and a current you can see. Needs Weather Effects, and a map with streams. Off: the streams as they were before.",
+        type = 'toggle',
+        default = 1,
+        set = Look("remaster_clear_streams"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
+        -- the renderer's Ripples::shipWaves (its request 98; Chris, 2026-12-16: on by default, with a switch back)
+        title = "Ship Waves",
+        key = 'remaster_ship_waves',
+        tip = "The waves and the foam a ship draws behind it. Needs Water Ripples. Off: the ripples alone, as they were before.",
+        type = 'toggle',
+        default = 1,
+        set = Look("remaster_ship_waves"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
         -- the renderer's World::unitDetail (render 5ee436a; Chris: a factory's side 'feels too low res')
         title = "Close-up Detail",
         key = 'remaster_unit_detail',
@@ -965,6 +1060,23 @@ local looks = {
         },
     },
     {
+        -- the renderer's render::denseBranchShields ([densebranch], Astra's pattern; taken when the window's picture is
+        -- made: from the next map). On by default: Chris 12-16, "that should be on since it's apart of shield effects
+        -- and each faction has that. Like uef hex"; off, the earlier pattern. In no preset (every level leaves it on).
+        title = "Dense Branch Shields",
+        key = 'remaster_dense_shields',
+        tip = "Where a Cybran shield is hit, its pattern drawn as dense branches, as the UEF's shields show their hexagons. Off: the earlier pattern. Shows from the next map.",
+        type = 'toggle',
+        default = 1,
+        set = Look("remaster_dense_shields"),
+        custom = {
+            states = {
+                { text = "<LOC _Off>", key = 0 },
+                { text = "<LOC _On>", key = 1 },
+            },
+        },
+    },
+    {
         -- the renderer's World::remasteredGate (with the modern look and the remastered effects)
         title = "Remastered Gateway",
         key = 'remaster_gateway',
@@ -1080,13 +1192,15 @@ local remasterSections = {
     { "Display & Performance", { 'remaster_frame_rate', 'remaster_low_latency', 'remaster_graphics_api', 'remaster_upscale',
                                  'remaster_temporal_upscale', 'remaster_frame_generation' } },
     { "Sky & Light", { 'remaster_atmosphere', 'remaster_cloud_layout', 'remaster_storm_clouds', 'remaster_night_sky',
-                       'remaster_haze_mist', 'remaster_soft_shadows', 'remaster_outside_shadows', 'remaster_ray_tracing' } },
+                       'remaster_haze_mist', 'remaster_soft_shadows', 'remaster_outside_shadows', 'remaster_ray_tracing',
+                       'remaster_light_prototype' } },
     { "Ground & Weather", { 'remaster_rich_ground', 'remaster_ground_detail', 'remaster_snow_tracks',
-                            'remaster_weather_effects', 'remaster_season' } },
-    { "Water", { 'remaster_water_ripples', 'remaster_ocean_glitter', 'remaster_sea_sparkle', 'remaster_shore_soak',
+                            'remaster_weather_effects', 'remaster_season', 'remaster_legacy_campaign' } },
+    { "Water", { 'remaster_clear_water', 'remaster_ship_motion', 'remaster_ship_waves', 'remaster_clear_streams',
+                 'remaster_water_ripples', 'remaster_ocean_glitter', 'remaster_sea_sparkle', 'remaster_shore_soak',
                  'remaster_land_mirror', 'remaster_water_mirror' } },
     { "Effects & Battle", { 'remaster_effects', 'remaster_effects_quality', 'remaster_tracers', 'remaster_contrail_vapour', 'remaster_battle_effects',
-                            'remaster_scorch', 'remaster_energy_shields', 'remaster_shield_bend', 'remaster_gateway',
+                            'remaster_scorch', 'remaster_energy_shields', 'remaster_shield_bend', 'remaster_dense_shields', 'remaster_gateway',
                             'remaster_warpin_colours' } },
     { "Units & Readability", { 'remaster_unit_detail', 'remaster_fine_metal', 'remaster_unit_glow', 'remaster_lamp_colour', 'remaster_head_lamp_colour',
                                'remaster_hidden_outlines', 'remaster_ghost_look', 'remaster_guide', 'remaster_cloak_look',

@@ -37,6 +37,7 @@ class Vfs;
 namespace moho {
 struct SessionDescription;
 struct ReplayHeader;
+class RecordFile;
 }
 namespace moho::net {
 class LobbyCore;
@@ -130,6 +131,7 @@ class GameSession {
   // End the running session: the simulation and its picture go. (The state of the game's
   // interface must be gone before: it looks into both.)
   void End();
+  bool closing = false;  // the window is closed: End makes nothing ready for a menu any more
   // End it and start the same game again, as it was launched (a new random seed unless one was
   // given). False with the reason when there was no launch or the start fails.
   bool Relaunch(std::string* why);
@@ -340,6 +342,9 @@ class GameSession {
   // (what the host mounted after the init file, as (host folder, mount point), and the init file's folders it left
   // out: the M28 variant beside the original, main.cpp m28Variant; none left out today; engine REQUESTS 49)
   std::vector<std::pair<std::string, std::string>> scanMounts;
+  // (the files the host holds in memory, (path, text): the maps' blueprints made on this PC, app/stock_builds.h. A scan
+  // without them plays the map without those trees and rocks: another game)
+  std::vector<std::pair<std::string, std::string>> scanMemoryFiles;
   // --remasters-mods <folder> (visuals/work_mods): the mods' remastered units, each mod's folder mounted for a game
   // that has that mod on (its MODS.json: mods.<key>.mod_uid; MountModRemasters).
   std::string remastersModsRoot;
@@ -617,7 +622,7 @@ class GameSession {
   // up (and the run stays the same on a busy machine).
   bool paceByClock = false;
   // The simulation's worker pool (core/workers.h ThreadsOverride, when the Sim is made): 0 leaves it to MOHO64_THREADS
-  // (1 when unset: the headless tests' way, many at once). A game in a window takes the machine's cores (main.cpp).
+  // (1 when unset: the headless tests' way, many at once). A game in a window takes eight (main.cpp).
   int simThreads = 0;
   bool BeatRunning() const;
   // The beats begun whose syncs the interface's scripts have not had yet: one on its thread, or through there but not
@@ -721,7 +726,7 @@ class GameSession {
   void DeliverBeatSync();
   // The game's replay file being written (LastGame), and a replay being played back: its bytes
   // and the stream over them. `profile_`: the player's profile name at the launch.
-  std::FILE* replay_ = nullptr;
+  std::unique_ptr<RecordFile> replay_;
   std::string playData_;
   std::unique_ptr<CommandStream> play_;
   bool lastWasReplay_ = false;
@@ -829,6 +834,12 @@ class GameSession {
   void FollowMenuMode();
   void ServeMenuFlight(WindowPicture& wp);
   void StartFlightOnPicture(WindowPicture& wp, bool restart);
+  void WarmMenuMap(WindowPicture& wp);  // (the flight's world taken over: made ready for the game's looks as the game loads)
+  enum class MenuWarm { Due, Begun };   // (keepMenuMap_: to be begun, ServeLoad; begun at menuWarmFrom_)
+  MenuWarm menuWarm_ = MenuWarm::Begun;
+  int menuWarmFrames_ = 0;  // the loading screen's frames so far
+  std::chrono::steady_clock::time_point menuWarmFrom_{};
+  void LetGoOfMenuMap();                // (the load failed or was left: that world the menu's again)
   bool flightGiven_ = false;     // the flight's simulation given to its map opening behind (PrepareSession)
   bool flightShows_ = false;     // the world shown is the flight's, its session started (GameStarted)
   bool flightCovering_ = false;  // the loop's cover: black over a second, held until the battle starts over
@@ -902,8 +913,8 @@ class GameSession {
   size_t armies_ = 0;
   uint32_t seed_ = 0;
   double due_ = 0;  // seconds of beats not run yet
-  std::FILE* stream_ = nullptr;  // the game's record (replayOut), open while a game runs
-  std::FILE* recordReplay_ = nullptr;  // the same as a replay file, for a game with no launch table (noTable_)
+  std::unique_ptr<RecordFile> stream_;  // the game's record (replayOut), open while a game runs
+  std::unique_ptr<RecordFile> recordReplay_;  // the same as a replay file, for a game with no launch table (noTable_)
   bool noTable_ = false;         // the game launched last is a campaign's operation (LaunchSinglePlayer)
   int recorded_ = 0;             // games recorded in this run
   int lastIndex_ = 0;            // the number the last of them took (RecordIndex)

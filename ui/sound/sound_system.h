@@ -43,12 +43,11 @@ class SoundSystem {
   // Play a cue; 0 when there is no such cue (logged once per cue). With `prepareOnly` the sound
   // waits for Start. The number stands for the cue's playing: Stop and Playing take it.
   int Play(const std::string& bank, const std::string& cue, bool prepareOnly = false);
-  // [soundwave] (this fork) Play a cue's one wave, `wave` being the wave bank's name, '#' and the wave's number (as
-  // lastWave() names it), from `at` seconds into it (0: its start); where the cue holds that wave nowhere, as Play
-  // plays it. And Where a playing cue is (its wave, how far into it, how long it is): false once it is over. A loaded
-  // game's music goes on with the track it was saved in, where it was saved.
-  int PlayWave(const std::string& bank, const std::string& cue, const std::string& wave, float at, bool prepareOnly = false);
-  bool Where(int handle, std::string* wave, float* at, float* of);
+  // What a playing cue plays and how far in it is, and the cue played again from there (a saved game's music: its cue
+  // takes one of its waves by chance). `wave` as Where gave it ("Music#3"): a cue that has no such wave plays as Play
+  // has it, from its start. False: it plays no more, or is being stopped.
+  bool Where(int handle, std::string* wave, double* seconds);
+  int PlayFrom(const std::string& bank, const std::string& cue, const std::string& wave, double seconds);
   // A voice that ducks the other sounds while it plays (PlayVoice with its second argument).
   // As the original's sound manager (FA exe, CUserSoundManager): the game ramps one variable of
   // its sound settings, "Duck", from 0 to 1 over "DuckLength" seconds (0.5 in SupCom.xgs) when
@@ -296,13 +295,8 @@ class SoundSystem {
   int nextHandle_ = 1;
   int played_ = 0;
   std::string lastWave_;
-  // [soundwave] (this fork) What PlayWave asks of the next PlayCue (the wave bank's name in lower case, the wave's number,
-  // the place), the cue as that play reads it, and each playing cue's wave for Where.
-  std::string playWaveBank_;
-  int playWave_ = -1;
-  float playAt_ = 0;
-  CueDef playCue_;
-  std::map<int, std::string> wavesOf_;
+  const std::string* fromWave_ = nullptr;  // (PlayFrom's, while its PlayCue runs)
+  double fromSeconds_ = 0;
   std::string language_ = "us";
   uint32_t seed_ = 0x2545f491u;
 

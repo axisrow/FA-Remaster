@@ -1,4 +1,7 @@
 #include "world.h"
+
+#include "cinematic.h"  // [setons77]
+#include "setons_astra_misc.h"  // [setonsastra]
 #include "marks.h"
 
 #include "cpu_times.h"
@@ -109,6 +112,10 @@ World::World(gfx::Device* device, const moho::Vfs* vfs)
     auto file = textures.ReadFile(models.UnitBlueprintPath(id));
     return file && ReadBlueprintFile(*file, out);
   };
+  effects.readBlueprint = [this](const std::string& what, BpValue* out) {  // [shotlight]
+    auto file = textures.ReadFile(!what.empty() && what[0] == '/' ? what : models.UnitBlueprintPath(what));
+    return file && ReadBlueprintFile(*file, out);
+  };
   wear.readBlueprint = dust.readBlueprint;  // [unit dirt] (how each kind of unit moves: what takes mud)
   water.surf.readBlueprint = dust.readBlueprint;  // ([surf] which units are ships, and how fast they go)
   volumes.rampGlow = [this](const std::string& ramp) { return lights.RampGlow(ramp); };    // (volume explosions: a nuke's flash's hue)
@@ -117,6 +124,32 @@ World::World(gfx::Device* device, const moho::Vfs* vfs)
 World::~World() {
   if (surroundAhead_.valid()) surroundAhead_.wait();  // [surahead] (it reads the map and the surround: before they go)
   if (framegenAsked_) device_->SetFrameGeneration({});
+  astraSetons.Close(device_);  // [setonsv123]
+}
+
+// [m1crest] [m1finish] A map prop's model, looked up once a kind (World::Open's map props, ReadSurroundScenery's): where the map's
+// look file gives its blueprint a crest (`crest`: MapLook::Crest), the crest's or its slope form's (that form not to be read: the
+// crest's); else, as before, the season's blueprint's. Its overlay finish noted (MeshRenderer::NoteFinish: nothing without one).
+static const Model* PropKindModel(ModelCache& models, MeshRenderer& meshes, const MapLook& look, const SeasonLook& seasonal, const std::string* crest,
+                                  const std::string& blueprint) {
+  if (!crest) {
+    const std::string drawn = seasonal.Prop(blueprint);
+    const Model* model = models.Blueprint(drawn);
+    meshes.NoteFinish(model, drawn, blueprint);
+    return model;
+  }
+  const Model* model = models.Blueprint(*crest);
+  const std::string* full = model->ok ? nullptr : look.CrestOfSlope(*crest);
+  if (full) {
+    fprintf(stderr, "render: the map's look file: %s cannot be read: %s drawn in its place\n", crest->c_str(), full->c_str());
+    model = models.Blueprint(*full);
+  }
+  if (!model->ok) {  // (neither form read: the map's own, as without the look file)
+    fprintf(stderr, "render: the map's look file: %s cannot be read: %s drawn\n", full ? full->c_str() : crest->c_str(), blueprint.c_str());
+    return PropKindModel(models, meshes, look, seasonal, nullptr, blueprint);
+  }
+  meshes.NoteFinish(model, full ? *full : *crest, full ? *full : *crest);
+  return model;
 }
 
 bool World::Open(const std::string& mapPath, const Options& options, std::string* error) {
@@ -132,6 +165,57 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
   };
   // the pipelines of everything opened made together at the end, their shaders compiled first on several cores
   // where the cache lacks them (gfx: a pipeline batch; ended on the way out too, should the opening fail)
+  // [setonsdefault] (before anything of this map is made)
+  astraMap = setonsAstraMap && astra_misc::IsSetonsR(mapPath);
+  terrain.astraMap = water.astraMap = meshes.astraMap = grass.astraMap = streams.astraMap = surround.astraMap = astraMap;
+  // [legacycampaign] an original campaign map in its own look: /maps/scca_* or /maps/x1ca_* (cinematic.h)
+  legacyMap = legacyCampaign && [&] {
+    std::string low = moho::Vfs::Normalize(mapPath);
+    return low.compare(0, 11, "/maps/scca_") == 0 || low.compare(0, 11, "/maps/x1ca_") == 0;
+  }();
+  terrain.legacyLook = legacyMap;
+  if (legacyMap) printf("render: %s in the campaign's own look (no remaster's surround, overlay or ground)\n", mapPath.c_str());
+  // [m1finish] the overlay's prop finishes (map_look.h), from its materials.json's props as OpenOverlay reads that file: here,
+  // before the models' shaders are made, which take their blocks only when some prop has one (not in the campaign's own look)
+  meshes.finishes = PropFinishes{};
+  if (mapOverlay && !legacyMap && mapPath.find_last_of('/') != std::string::npos) {
+    auto read = [&](const char* name) {  // ("": none)
+      if (overlayFrom.empty()) return vfs_->ReadFile(mapPath.substr(0, mapPath.find_last_of('/') + 1) + "overlay/" + name).value_or(std::string());
+      std::ifstream in(overlayFrom + "/" + name, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    std::string materials = astraMap && setonsAstraLight ? read("materials_astra.json") : std::string();
+    if (materials.empty()) materials = read("materials.json");
+    JsonValue json;
+    std::string why;
+    if (!materials.empty() && ReadJson(materials, &json, &why)) meshes.finishes = ReadPropFinishes(json["props"]);
+  }
+  // [m1look] the map's look file (map_look.h), in the map's folder as its surround's json is beside it: read before the
+  // pipelines are made, the decals' ([m1road]) and the water's ([m1foam]) taking it; not in the campaign's own look; none
+  // there: everything off, and nothing said
+  mapLook = MapLook{};
+  if (!legacyMap && mapPath.find_last_of('/') != std::string::npos) {
+    const std::string lookPath = mapPath.substr(0, mapPath.find_last_of('/') + 1) + "look.json";
+    if (auto text = vfs_->ReadFile(lookPath)) {
+      std::string why;
+      if (mapLook.Read(*text, &why)) {
+        printf("render: %s: %s\n", lookPath.c_str(), mapLook.Describe().c_str());
+        // [m1crest] the study's crest models beside it (aliases.json, slopes.json): only with the look file read
+        const std::string folder = lookPath.substr(0, lookPath.size() - 9);
+        if (auto aliases = vfs_->ReadFile(folder + "aliases.json")) {
+          if (mapLook.ReadCrests(*aliases, vfs_->ReadFile(folder + "slopes.json").value_or(std::string()), &why))
+            printf("render: %saliases.json: %zu crests, %zu places of their slope forms\n", folder.c_str(), mapLook.crests.size(), mapLook.slopes.size());
+          else
+            fprintf(stderr, "render: %saliases.json: %s (no crests)\n", folder.c_str(), why.c_str());
+        }
+      } else {
+        fprintf(stderr, "render: %s: %s (not read: nothing of it is taken)\n", lookPath.c_str(), why.c_str());
+      }
+    }
+  }
+  decals.road = mapLook.road;      // [m1road]
+  water.shoreFoam = mapLook.foam;  // [m1foam]
+  terrain.groundLook = mapLook.ground;  // [m1ground]
   device_->BeginPipelineBatch();
   struct Batch {
     gfx::Device* device;
@@ -159,7 +243,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
   // [whitecaps] (what hangs on a ship's bones follows its hull riding the lifted waves: as the unit's drawing, RideWaves)
   effects.drawnAt = [this](const std::string& blueprint, const FrameUnit& u, const Model* model, Vec3* position, Quat* orientation) {
     const bool building = blueprint.size() > 2 && (blueprint[2] == 'b' || blueprint[2] == 'B');
-    return !building && !u.dead && RideWaves(model, position, orientation);
+    return !building && !u.dead && RideWaves(model, position, orientation, nullptr, nullptr, u.id);
   };
   effects.aheadOfDrawnAt = [this](const Frame& frame) { RideAhead(frame); };  // [bobahead]
   effects.SetBuild(&build);
@@ -185,7 +269,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     }
     // [mapfx] the map's own looping effects, where it has them (World::MapEffect)
     mapEffects_.clear();
-    if (mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0) {
+    if (!legacyMap && mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0) {  // ([legacycampaign] not)
       const std::string fxPath = mapPath.substr(0, mapPath.size() - 6) + "_fx.json";
       if (auto text = vfs_->ReadFile(fxPath)) {
         JsonValue list;
@@ -211,7 +295,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     // the map's render-only props, where it has them (scmap.h, LoadDecor): after its own, so the simulation's prop numbers
     // still name the same ones
     decorFrom_ = map.props.size();  // [underfoot] (those after the .scmap's own are the render-only ones)
-    if (mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0) {
+    if (!legacyMap && mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0) {  // ([legacycampaign] not)
       const std::string decorPath = mapPath.substr(0, mapPath.size() - 6) + "_decor.bin";
       if (auto decor = vfs_->ReadFile(decorPath)) {
         const size_t before = map.props.size();
@@ -223,6 +307,19 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     }
     OpenOverlay(mapPath);  // [lift]
     step("map file");
+    // [setonsv123] her SETONS_R's look and masks (setons_astra_look.h), before the ground's, the surround's and the streams'
+    // shaders are made: they take them where read, else the first part's shapes
+    astraSetons.Close(device_);
+    if (astraMap) {
+      const std::string root = std::string(kRemasteredMaps) + "/SETONS_R/astra/";
+      std::string no;
+      if (astraSetons.Open(device_, [&](const std::string& file) { return vfs_->ReadFile(root + file); },
+                           map.water.present ? map.water.elevation : std::nanf(""), &no))
+        printf("render: Astra's SETONS_R: her look and masks read (%s)\n", root.c_str());
+      else
+        fprintf(stderr, "render: Astra's SETONS_R: her look and masks not read (%s): her first shapes stand\n", no.c_str());
+    }
+    terrain.astraSetons = surround.astraSetons = streams.astraSetons = models.astraSetons = &astraSetons;
     terrain.mapPath = mapPath;  // (by which the remastered ground's remap.json is looked up)
     terrain.season = season;    // [seasons] (its materials, cover and mud read for it; its props below)
     seasonOpen_ = season;
@@ -242,7 +339,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     // [surahead] the surround read ahead, on a thread of its own beside the rest of the load: the files' reading and
     // unpacking, the join to the map's edge, and the map's upper layer by its layers. It reads the map as loaded and
     // the ground's layers as Load left them, and writes the surround alone, which nothing else touches until it is taken.
-    if (surroundAhead && mapSurround && mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0)
+    if (surroundAhead && (mapSurround && !legacyMap) && mapPath.size() > 6 && mapPath.compare(mapPath.size() - 6, 6, ".scmap") == 0)
       surroundAhead_ = std::async(std::launch::async, [this, path = mapPath] {
         const auto started = std::chrono::steady_clock::now();
         SurroundAhead r;
@@ -323,7 +420,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     // (movement dust: on this map's ground and water; where its ground is dusty worked out the first frame it is on)
     dust.waterLevel = decals.waterLevel;
     dust.groundHeight = decals.groundHeight;
-    dust.SetMap(&map, mapPath, [this](const std::string& path) { return textures.ReadFile(path); });
+    dust.SetMap(&map, legacyMap ? std::string() : mapPath, [this](const std::string& path) { return textures.ReadFile(path); });
     wear.ForgetGround();  // [unit dirt] (the ground's kinds under the units: worked out again the first frame it is on)
     // the map's own decals: albedo ones (pictures over the ground's colour) and normal ones (its sculpting)
     decals.hotMetal = false;  // (hot metal: the map's own scorches are no fresh marks; Begin sets it again)
@@ -335,7 +432,10 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
       for (const MapDecal& d : map.decals) {
         if (d.type != 1 && d.type != 2) continue;
         if (!options.decalFilter.empty() && d.textures[0].find(options.decalFilter) == std::string::npos) continue;
-        if ((mapDecals == "albedo" && d.type != 1) || (mapDecals == "normals" && d.type != 2)) continue;  // one kind alone
+        // [m1streets] (with the default mode, the normal decals alone: the albedo decals the map's look file names as its
+        // streets laid too)
+        const bool street = mapDecals == "normals" && d.type == 1 && mapLook.Street(d.textures[0]);
+        if ((mapDecals == "albedo" && d.type != 1) || (mapDecals == "normals" && d.type != 2 && !street)) continue;  // one kind alone
         const float heading = d.rotation.y * options.decalTurn;
         Vec3 centre = d.position;
         if (mapDecals == "corner") {  // the position as the corner the decal is turned about
@@ -347,6 +447,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
         const bool ok = d.type == 2 ? decals.AddNormal(d.textures[0], centre, d.scale.x, d.scale.z, heading, d.cutoffLod * options.decalRange)
                                     : decals.Add(d.textures[0], centre, d.scale.x, d.scale.z, heading, d.cutoffLod * options.decalRange);
         if (ok && d.nearCutoffLod > 0) decals.SetNearCutoff(decals.LastAdded(), d.nearCutoffLod * options.decalRange);  // [decalfade]
+        if (ok && street) decals.SetStreet(decals.LastAdded());  // [m1streets]
         if (ok) ++laid;
       }
       printf("render: %d of the map's %zu decals laid\n", laid, map.decals.size());
@@ -362,16 +463,20 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     {  // (their models' files read on the worker threads first, all together)
       std::vector<std::string> kinds;
       std::unordered_set<std::string> seen;
-      for (const MapProp& p : map.props)
-        if (seen.insert(p.blueprint).second) kinds.push_back(seasonal.Prop(p.blueprint));
+      for (const MapProp& p : map.props) {
+        const std::string* crest = mapLook.Crest(p.blueprint, p.position.x, p.position.z);  // [m1crest] (none: null)
+        if (seen.insert(crest ? *crest : p.blueprint).second) kinds.push_back(crest ? *crest : seasonal.Prop(p.blueprint));
+      }
       models.PrefetchBlueprints(kinds);
     }
     step("props' files read");
     std::unordered_map<std::string, const Model*> kindModels;  // (each kind looked up once, not once a prop)
     int lifted = 0;
     for (const MapProp& p : map.props) {
-      auto known = kindModels.find(p.blueprint);
-      const Model* model = known != kindModels.end() ? known->second : kindModels.emplace(p.blueprint, models.Blueprint(seasonal.Prop(p.blueprint))).first->second;
+      const std::string* crest = mapLook.Crest(p.blueprint, p.position.x, p.position.z);  // [m1crest] (none: null, the kind as before)
+      const std::string& kindName = crest ? *crest : p.blueprint;
+      auto known = kindModels.find(kindName);
+      const Model* model = known != kindModels.end() ? known->second : kindModels.emplace(kindName, PropKindModel(models, meshes, mapLook, seasonal, crest, p.blueprint)).first->second;
       if (!model->ok) {  // (kept in the list all the same: the simulation names a prop by its place in it)
         props_.push_back({nullptr, Mat4::Identity()});
         continue;
@@ -392,6 +497,20 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
                      {p.axisX.y * s.x, p.axisY.y * s.y, p.axisZ.y * s.z, y},
                      {p.axisX.z * s.x, p.axisY.z * s.y, p.axisZ.z * s.z, p.position.z},
                      {0, 0, 0, 1}}};
+      // [setons77] Seton's two outlet rock groups (Astra's run77, in her SETONS_R: astraMap). Rotate the render basis around the existing origin.
+      if (astraMap && (p.blueprint=="/maps/SETONS_R/env/props/rockset_a_b_prop.bp" || p.blueprint=="/maps/setons_r/env/props/rockset_a_b_prop.bp") &&
+          ((std::abs(p.position.x-822.403f)<.01f && std::abs(p.position.z-478.032f)<.01f) ||
+           (std::abs(p.position.x-201.597f)<.01f && std::abs(p.position.z-545.968f)<.01f))) {
+        for(int k=0;k<3;++k){
+          const float ax=world.m[0][k], az=world.m[2][k];
+          const float runX=-.866025404f*ax+.5f*az;
+          const float dip=p.position.x>512?.573576436f:-.573576436f;
+          const float ay=world.m[1][k];
+          world.m[0][k]=.819152044f*runX-dip*ay;
+          world.m[1][k]=dip*runX+.819152044f*ay;
+          world.m[2][k]=-.5f*ax-.866025404f*az;
+        }
+      }
       props_.push_back({model, world});
     }
     if (lifted > 0) printf("render: %d of the map's props stored below the ground, drawn on it as the game lifts them (Prop.lua)\n", lifted);
@@ -428,7 +547,9 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
         if ((p.model->boundsMax.y - p.model->boundsMin.y) * scale < 1.0f) continue;  // (a tree, not the undergrowth)
         trees.push_back({p.world.m[0][3], p.world.m[1][3], p.world.m[2][3], p.model->boundsMax.y * scale});
       }
-      wildlifeDraw.SetMap(&map, trees);
+      std::vector<Wildlife::Roost> roosts;  // [m1roost] (the map's look file's gull roosts; none: the random tries)
+      for (const MapLook::Roost& b : mapLook.birds) roosts.push_back({b.x, b.z, b.birds, b.reach});
+      wildlifeDraw.SetMap(&map, trees, roosts);
       sunlight.SetWoods(trees, static_cast<float>(map.width), static_cast<float>(map.height));  // [sunlight] (where the woods are)
     }
     {  // [seasons] the trees the season's leaves fall from: in autumn, on a map with an autumn look, those the season draws
@@ -608,11 +729,17 @@ void World::RestartGame() {
   unitKinds_.clear();  // [unitkinds]
   meshNames_.clear();  // [meshnames]
   shotModels_.clear();
+  effects.ForgetShotKinds();  // [shotlight]
   entityModels_.clear();
   entityMeshes_.clear();
   originalShotModels_.clear();
   originalEntityModels_.clear();
   structureKind_.clear();
+  shipKinds_.clear();  // [shipmotion]
+  shipsNow_.clear();
+  shotsKicked_.clear();
+  shellHarm_.clear();
+  shipsMotion.Clear();
   selections_.clear();
   shotsByUnit_.clear();
   // the lamps' levels as they faded
@@ -848,6 +975,7 @@ void World::SetLooks(const std::vector<BlueprintLook>& looks) {
   unitKinds_.clear();  // [unitkinds]
   meshNames_.clear();  // [meshnames]
   shotModels_.clear();
+  effects.ForgetShotKinds();  // [shotlight]
   entityModels_.clear();
   entityMeshes_.clear();
   originalShotModels_.clear();
@@ -970,7 +1098,9 @@ void World::LoadBrackets() {
 // offset to its mesh instance's world box's centre), not the unit's origin: the UEF commander's mesh lies forward of its
 // origin, and its SelectionCenterOffsetZ -0.4 brings the box's middle back over its feet (Chris, 2026-11-04: "the yellow
 // squre under the acu isn't centered"). The unit's place without a mesh.
-void World::AddBrackets(int kind, Vec3 position, const Quat& orientation, const StrategicIcons::Kind& unit, const Model* model) {
+void World::AddBrackets(int kind, Vec3 position, const Quat& orientation, const StrategicIcons::Kind& unit, const Model* model, bool inAir, uint32_t id) {
+  const Vec3 place = position;
+  if (inAir) position.y += 0.12f;  // (ren_SelectionHeightFudge: elsewhere the mark lies on the ground or the water)
   if (model && model->ok) {
     const Vec3 middle = Rotate(orientation, {(model->boundsMin.x + model->boundsMax.x) * 0.5f * model->scale, 0,
                                              (model->boundsMin.z + model->boundsMax.z) * 0.5f * model->scale});
@@ -993,12 +1123,14 @@ void World::AddBrackets(int kind, Vec3 position, const Quat& orientation, const 
   const float piece = 2 * f * most;
   const Vec3 forward = Rotate(orientation, {0, 0, 1});
   const float heading = std::atan2(forward.x, forward.z);
+  const Vec3 up = Rotate(orientation, {0, 1, 0});
   for (int c = 0; c < 4; ++c) {
     // (the quarter of the bracket's picture at (-X, -Z) is u 0..0.5, v 0..0.5; a mark's picture
     // has its top at the unit's back)
     const float sx = (c & 1) ? 1.0f : -1.0f, sz = (c >> 1) ? 1.0f : -1.0f;
     const Vec3 at = position + Rotate(orientation, {sx * hx, 0, sz * hz});
-    decals.AddMark(brackets_[kind][c], at, piece, piece, heading);
+    decals.AddMark(brackets_[kind][c], at, piece, piece, heading, true, inAir ? &up : nullptr,
+                   (uint64_t{id} + 1) << 4 | static_cast<uint64_t>(kind << 2 | c), place);
   }
 }
 
@@ -1072,6 +1204,11 @@ bool World::PastCutoff(Vec3 position, float cutoff) const {
 }
 
 void World::RideAhead(const Frame& frame) {  // [bobahead] (the same questions as RideWaves and those who ask it)
+  struct After {  // [shipmotion] (the ships moved on once their waves are summed)
+    World* self;
+    const Frame& frame;
+    ~After() { self->StepShips(frame); }
+  } after{this, frame};
   if (sidePicture || !haveMap_ || !water.ocean.Riding() || water.ocean.bobThreads == 1 || !frame.blueprints) return;
   rideAsks_.clear();
   for (const FrameUnit& u : frame.units) {
@@ -1089,25 +1226,151 @@ void World::RideAhead(const Frame& frame) {  // [bobahead] (the same questions a
   water.ocean.BobsAhead(rideAsks_);
 }
 
-bool World::RideWaves(const Model* model, Vec3* position, Quat* orientation, Ocean::Bob* rode, float* sunk) const {
+const World::ShipKind& World::ShipKindOf(uint32_t blueprint, const std::string& id) {  // [shipmotion]
+  if (blueprint >= shipKinds_.size()) shipKinds_.resize(static_cast<size_t>(blueprint) + 1);
+  ShipKind& kind = shipKinds_[blueprint];
+  if (kind.known) return kind;
+  kind.known = true;
+  BpValue bp;
+  if (id.empty() || !dust.readBlueprint || !dust.readBlueprint(id, &bp)) return kind;
+  const std::string motion = bp["Physics"]["MotionType"].StringOr(std::string());
+  kind.hover = motion == "RULEUMT_Hover" || motion == "RULEUMT_AmphibiousFloating";
+  kind.rides = kind.hover || motion == "RULEUMT_Water" || motion == "RULEUMT_SurfacingSub";
+  if (kind.rides)
+    for (const BpValue& w : bp["Weapon"].items) {
+      std::string shell = w["ProjectileId"].StringOr(std::string());
+      const float harm = static_cast<float>(w["Damage"].NumberOr(0));
+      if (shell.empty() || harm <= 0) continue;
+      for (char& c : shell) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      kind.shells.push_back({shell, harm});
+    }
+  return kind;
+}
+
+void World::StepShips(const Frame& frame) {  // [shipmotion] (ship_motion.h)
+  if (sidePicture || extraView) return;
+  if (!shipMotion || !haveMap_ || !water.ocean.Riding() || !frame.blueprints) {
+    shipsMotion.Clear();
+    return;
+  }
+  shipsNow_.clear();
+  for (const FrameUnit& u : frame.units) {
+    if (std::fabs(u.position[1] - map.water.elevation) >= 0.5f || u.dead || !u.Seen()) continue;
+    if (u.blueprint >= unitModels_.size() || !unitModels_[u.blueprint].known || u.blueprint >= frame.blueprints->size()) continue;
+    const Model* model = unitModels_[u.blueprint].model;
+    if (!model || !model->ok) continue;
+    const ShipKind& kind = ShipKindOf(u.blueprint, (*frame.blueprints)[u.blueprint]);
+    if (!kind.rides) continue;
+    const Vec3 size = (model->boundsMax - model->boundsMin) * model->scale;
+    const float across = std::max({size.x, size.z, 0.5f});
+    ShipMotion::Ship s;
+    s.id = u.id;
+    s.place = {u.position[0], u.position[1], u.position[2]};
+    if (!rideUnseen && !RideSeen(s.place, across)) continue;
+    s.forward = Rotate(Quat{u.orientation[0], u.orientation[1], u.orientation[2], u.orientation[3]}, {0, 0, 1});
+    s.length = std::max(size.z, 0.5f);
+    s.beam = std::max(size.x, 0.2f);
+    s.hover = kind.hover;
+    s.level = std::fabs(u.position[1] - map.water.elevation) < 0.02f;
+    Ocean::Bob bob;
+    s.still = u.fractionComplete < 1;  // (it lies level until it is finished, and goes over from there)
+    if (!s.still && water.ocean.BobAt(s.place.x, s.place.z, across, &bob)) s.rise = bob.rise, s.slopeX = bob.slopeX, s.slopeZ = bob.slopeZ;
+    if (s.hover && bob.rise == 0 && bob.slopeX == 0 && bob.slopeZ == 0) s.still = true;  // (a hover unit on the beach: no sea under it)
+    shipsNow_.push_back(s);
+  }
+  const double moment = (static_cast<double>(frame.tick) + frame.blend) * 0.1;
+  if (moment < shipsAt_) shotsKicked_.clear();  // (wound back: the same shots are fired again)
+  shipsAt_ = moment;
+  shipsMotion.Step((static_cast<double>(frame.tick) + frame.blend) * 0.1, shipsNow_);
+}
+
+void World::PushShips(const Frame& frame) {  // [shipmotion] (ship_motion.h)
+  if (!shipMotion || sidePicture || extraView || !frame.blueprints || shipsNow_.empty()) return;
+  auto lower = [](std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+  };
+  std::unordered_map<uint32_t, const FrameUnit*> units;
+  for (const FrameUnit& u : frame.units)
+    if (shipsMotion.Known(u.id) && u.maxHealth > 0) units[u.id] = &u;
+  auto placeOf = [](const FrameUnit& u) { return Vec3{u.position[0], u.position[1], u.position[2]}; };
+  // its own guns: a shot new in this beat, from the nearest ship of the kind and army that fired it
+  for (const FrameProjectile& p : frame.projectiles) {
+    if (!p.hasPrevious || p.age >= 0.1f || !p.launcher || p.launcher >= frame.blueprints->size() || p.blueprint >= frame.blueprints->size()) continue;
+    if (!shotsKicked_.try_emplace(p.id, frame.tick).second) continue;
+    const ShipKind& kind = ShipKindOf(p.launcher, (*frame.blueprints)[p.launcher]);
+    if (kind.shells.empty()) continue;
+    const std::string shell = lower((*frame.blueprints)[p.blueprint]);
+    float harm = 0;
+    for (const auto& [name, damage] : kind.shells)
+      if (name == shell) harm = std::max(harm, damage);
+    if (harm <= 0) continue;
+    shellHarm_[shell] = harm;
+    const Vec3 muzzle{p.previous[0], p.previous[1], p.previous[2]};
+    const FrameUnit* from = nullptr;
+    float nearest = 1e9f;
+    for (const auto& [id, u] : units) {
+      if (u->blueprint != p.launcher || u->Army() != p.army) continue;
+      const float far = Length(placeOf(*u) - muzzle);
+      if (far < nearest || (far == nearest && from && id < from->id)) nearest = far, from = u;
+    }
+    if (from && nearest < 15) shipsMotion.Push(from->id, Vec3{-p.velocity[0], -p.velocity[1], -p.velocity[2]}, harm / from->maxHealth * std::min(harm * harm / (150.0f * 150.0f), 1.0f));  // (its big guns: the small quick ones hardly)
+  }
+  if (shotsKicked_.size() > 2048)
+    for (auto it = shotsKicked_.begin(); it != shotsKicked_.end();) it = it->second + 20 < frame.tick || it->second > frame.tick ? shotsKicked_.erase(it) : std::next(it);
+  // what hits it: a shell the way it flew, a blast from its middle
+  for (const FrameHit& h : combat_.hits) {
+    const auto it = units.find(h.target);
+    if (it == units.end() || h.targetKind != 0 || h.beam || h.amount <= 0) continue;
+    const Vec3 way = h.radius > 0 ? placeOf(*it->second) - Vec3{h.position[0], h.position[1], h.position[2]} : Vec3{h.direction[0], h.direction[1], h.direction[2]};
+    shipsMotion.Push(h.target, way, h.amount / it->second->maxHealth);
+  }
+  // a near miss: the shell that fell into the water beside it
+  for (const FrameImpact& m : combat_.impacts) {
+    if (m.type != "Water" || m.kind != FrameImpact::Projectile) continue;
+    const auto harm = shellHarm_.find(lower(m.projectile));
+    if (harm == shellHarm_.end()) continue;
+    for (const ShipMotion::Ship& s : shipsNow_) {
+      const auto it = units.find(s.id);
+      if (it == units.end()) continue;
+      const Vec3 way{s.place.x - m.position[0], 0, s.place.z - m.position[2]};
+      const float share = 1 - (Length(way) - s.length * 0.3f) / 3.5f;  // (none past some three units from its hull)
+      if (share > 0) shipsMotion.Push(s.id, way + Vec3{0, 0.5f * Length(way), 0}, harm->second / it->second->maxHealth * std::min(share, 1.0f));
+    }
+  }
+}
+
+bool World::RideWaves(const Model* model, Vec3* position, Quat* orientation, Ocean::Bob* rode, float* sunk, uint32_t id) const {
   if (!model || !model->ok || !water.ocean.Riding() || !haveMap_ || std::fabs(position->y - map.water.elevation) >= 0.5f) return false;
   const Vec3 size = (model->boundsMax - model->boundsMin) * model->scale;
   if (!rideUnseen && !RideSeen(*position, std::max({size.x, size.z, 0.5f}))) return false;  // [rideseen]
   Ocean::Bob bob;
-  if (!water.ocean.BobAt(position->x, position->z, std::max({size.x, size.z, 0.5f}), &bob) || (bob.rise == 0 && bob.slopeX == 0 && bob.slopeZ == 0)) return false;
+  float settled = std::fabs(position->y - map.water.elevation) < 0.02f ? 1.0f : 0.0f;
+  // (a submarine going down leaves the waves by and by)
+  const float near = std::clamp((0.5f - std::fabs(position->y - map.water.elevation)) / 0.3f, 0.0f, 1.0f);
+  if (ShipMotion::Pose own; shipMotion && shipsMotion.At(id, &own)) {  // [shipmotion] (its own pose, the waves and all that pushes it in it)
+    bob.rise = own.rise * near, bob.slopeX = own.slopeX * near, bob.slopeZ = own.slopeZ * near;
+    settled = own.settled * near;  // (eased: nothing jumps as a submarine leaves the surface)
+  } else if (!water.ocean.BobAt(position->x, position->z, std::max({size.x, size.z, 0.5f}), &bob) || (bob.rise == 0 && bob.slopeX == 0 && bob.slopeZ == 0)) {
+    return false;
+  }
   // [hulls] (a ship, at the water's level itself: a little down in the sea)
-  const float sink = std::fabs(position->y - map.water.elevation) < 0.02f ? HullSink(model) : 0.0f;
+  const float sink = HullSink(model) * settled;
   position->y += bob.rise - sink;
   if (rode) *rode = bob;
   if (sunk) *sunk = sink;
-  // (turned from straight up to the surface's normal under it)
-  const Vec3 n = Normalize(Vec3{-bob.slopeX, 1, -bob.slopeZ});
+  TiltTo(bob.slopeX, bob.slopeZ, orientation);
+  return true;
+}
+
+// (turned from straight up to the normal of a surface with these slopes)
+void World::TiltTo(float slopeX, float slopeZ, Quat* orientation) {
+  const Vec3 n = Normalize(Vec3{-slopeX, 1, -slopeZ});
   const Vec3 axis = Cross(Vec3{0, 1, 0}, n);
   Quat tilt{axis.x, axis.y, axis.z, 1 + n.y};
   const float l = std::sqrt(tilt.x * tilt.x + tilt.y * tilt.y + tilt.z * tilt.z + tilt.w * tilt.w);
   tilt = {tilt.x / l, tilt.y / l, tilt.z / l, tilt.w / l};
   *orientation = Mul(tilt, *orientation);
-  return true;
 }
 
 void World::MarkOutline(const Model* model, Vec3 position, Vec3 color, bool building, uint32_t id, const StrategicIcons::Kind* kind) {
@@ -2014,7 +2277,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   water.ocean.outside.scale = 0;
   if (haveMap_ && worldBeyond && look == Look::Modern) {
     // (surround) the map's own sculpted surround, with the option: looked for beside the map's file the first time
-    if (mapSurround && !surroundTried_) {
+    if ((mapSurround && !legacyMap) && !surroundTried_) {
       surroundTried_ = true;
       const std::string& path = terrain.mapPath;
       if (path.size() > 6 && path.compare(path.size() - 6, 6, ".scmap") == 0) {
@@ -2030,10 +2293,10 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     surround.blockOut = surroundBlockOut;        // (the detail look's switches)
     surround.edgeMirror = surroundEdgeMirror;    // [edgehand]
     surround.grain = surroundGrain;              // [surgrain]
-    water.surf.outsideLap = mapSurround && surround.Usable() && !surroundBlockOut ? surroundShoreLap : 0.0f;  // [surshore] (the detail look's)
+    water.surf.outsideLap = (mapSurround && !legacyMap) && surround.Usable() && !surroundBlockOut ? surroundShoreLap : 0.0f;  // [surshore] (the detail look's)
     surround.handOver = surroundHandOver;
     surround.forestFloor = surroundForestFloor;
-    const bool sculpted = mapSurround && surround.Usable();
+    const bool sculpted = (mapSurround && !legacyMap) && surround.Usable();
     // (its scenery read the first time it is wanted; where its single trees stand, for the ground's forest)
     if (sculpted && surroundScenery && !surroundSceneryTried_) ReadSurroundScenery();
     if (overlayOutsideWaits_ && OutsideReady()) PlaceOverlayProps();  // [props]
@@ -2092,6 +2355,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     if (!sidePicture) water.ClearAfloat();  // [floatfoam] (what floats listed anew for each view, AddFrame; a side picture drawn
                                             // without its own AddFrame keeps the frame's)
     water.ownEdgeBand = surroundEdgeBandWater > 0;  // [edgesea] (built into the water's pipelines: Water::KeepVariants)
+    if (look == Look::Modern && haveMap_ && !sidePicture && !photoTiled) water.KeepLooks();  // [lookswap]
     if (ripplesOn) water.PrepareRipples();
     // (winter water's pipeline made while the option is on, before the first snow needs it)
     if (winterWater && look == Look::Modern && haveMap_ && map.water.present) water.PrepareWinter(ripplesOn);
@@ -2141,6 +2405,19 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     decals.snowing = snow;
     const float cover = std::max({cloudCover, SetIn(rain) * (0.8f + 0.2f * rain), SetIn(snow) * (0.75f + 0.2f * snow), fog * 0.6f});  // ([onset])
     skyLight = planet.Sky(timeOfDay, cover, skyTables && look == Look::Modern, planetWeather);
+    // [setonsastra] (a private study of SETONS_R, with her light on that map: setonsAstraLight) sky fill on backlit slopes, less haze,
+    // a lower fog
+    const bool setonsAir = setonsAstraLight && look == Look::Modern && astra_misc::IsSetonsR(terrain.mapPath);
+    if (setonsAir) {
+      // Help a backlit slope keep its detail at both ends of the day.
+      const float angle=std::clamp((.46f-skyLight.body.y)/.30f,0.f,1.f);
+      const float rim=angle*angle*(3.f-2.f*angle)*(1.f-skyLight.night);
+      const float greyDay=std::clamp((cover-.33f)*3.f,0.f,1.f)*(1.f-skyLight.night);
+      const float fill=(.34f*rim+.14f*greyDay)*(1.f-.78f*SetIn(snow));
+      skyLight.zenith=skyLight.zenith*(1.f+fill);
+      skyLight.horizon=skyLight.horizon*(1.f+.32f*fill);
+      skyLight.grey*=1.f+.55f*fill;
+    }
     // [stormcells] (Chris, 2026-11-06: "lets do separate tall towers") a storm's sky dark of itself, slate grey, the sun's
     // glow round it dimmed: with the 3D clouds' cells standing apart, what shows between them is a storm's sky, not a fair one
     if (stormCells && volumetricClouds) {
@@ -2300,7 +2577,10 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
       const float byHour = h < 12 ? (0.3f + 0.2f * rise(4, 5.5f, h)) * (1 - rise(7, 9.5f, h)) : 0.3f * rise(19, 21, h);
       // ([seasons] more in autumn)
       // ([hazeamt] the hour's and the wet ground's by the player's amount; the fog's is the weather's)
-      mistNow = byHour * (climateNow == Climate::Dry ? 0.25f : climateNow == Climate::Autumn ? 1.3f : 1.0f) * hazeAmount + 0.5f * (lowFog ? std::min(fog, 0.25f) : fog) + 0.4f * wet * (1 - SetIn(rain)) * hazeAmount;  // ([onset]; [weather] the low fog's below)
+      if (setonsAir)  // [setonsastra] (less of the hour's haze)
+        mistNow = .63f * byHour * (climateNow == Climate::Dry ? 0.25f : climateNow == Climate::Autumn ? 1.3f : 1.0f) * hazeAmount + 0.5f * (lowFog ? std::min(fog, 0.25f) : fog) + 0.4f * wet * (1 - SetIn(rain)) * hazeAmount;
+      else
+        mistNow = byHour * (climateNow == Climate::Dry ? 0.25f : climateNow == Climate::Autumn ? 1.3f : 1.0f) * hazeAmount + 0.5f * (lowFog ? std::min(fog, 0.25f) : fog) + 0.4f * wet * (1 - SetIn(rain)) * hazeAmount;  // ([onset]; [weather] the low fog's below)
       if (planetWeather) {  // [planetair] (a little of it in the air all over; the most of it drawn where it lies, planet_air.h)
         mistNow += 0.4f * planet.mist * byHour;
         planetMist_ = planet.mist * std::min(byHour * 2, 1.0f) * (1 - 0.7f * SetIn(rain));
@@ -2319,6 +2599,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
       // (seen straight down through all of it at its floor, in the middle of a bank, full mist hides a third)
       const float depth = mistDepth_ * (1 + 0.5f * fogLow);
       c.mist[0] = 0.23f * (mistNow + fogLayer) / depth;
+      if(setonsAir && mist<0) c.mist[0] *= 1.f - .30f*fogLow;  // [setonsastra]
       c.mist[1] = mistFloor_;
       c.mist[2] = 1 / depth;
       c.mist[3] = 0.6f - 0.15f * fogLow;  // ([fog1103] the low fog hides less of what is in it, not more)
@@ -2383,6 +2664,16 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
                    lowFog && mistPatches ? 0.25f * fog : fog,
                    static_cast<float>(map.width), static_cast<float>(map.height), terrain.HeightUnit(),
                    map.water.present ? map.water.elevation : -1e9f);
+    if(day && setonsAstraLight && astra_misc::IsSetonsR(terrain.mapPath)){  // [setonsastra] (a private study of SETONS_R)
+      // Reduce light scattered across close cameras. Keep the distant banks.
+      const float nearAir=1.f-std::clamp((placing.distance-18.f)/70.f,0.f,1.f);
+      const float low=std::clamp((.48f-c.skyBody[1])/.38f,0.f,1.f);
+      if(c.shaftBand[1]>0.f){
+        c.shaftBand[2]*=1.f-.38f*nearAir*low;
+        c.shaftBand[3]*=1.f-.26f*nearAir*low;
+      }
+      if(c.cloudDrift[0]>.5f)c.cloudDrift[1]*=1.f-.11f*(1.f-SetIn(snow))*(1.f-SetIn(rain));
+    }
     if (stormSunNow_ > 0 && c.cloudDrift[0] > 0.5f)  // ([stormcells] the cover's shadows take more of the sun in a storm)
       c.cloudDrift[1] = c.cloudDrift[1] + (std::max(c.cloudDrift[1], 0.9f) - c.cloudDrift[1]) * stormSunNow_;
     if (timeOfDay >= 0) c.cloudDrift[3] *= skyLight.fallIn;  // (dusk turn: the sea darkens under them whatever light falls)
@@ -2428,7 +2719,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
       w.cold = climate == Climate::Cold;
       w.seed = weatherSeed;
       // [snowsur] (beside a sculpted surround the winter sea's floes begin far out: Horizon::iceFrom)
-      horizon.iceFrom = mapSurround && surround.Usable() && !terrain.beyondCopies ? std::max(surroundIceFrom, 0.0f) * terrain.beyondReach : 0.0f;
+      horizon.iceFrom = (mapSurround && !legacyMap) && surround.Usable() && !terrain.beyondCopies ? std::max(surroundIceFrom, 0.0f) * terrain.beyondReach : 0.0f;
       horizonNow_ = horizon.Begin(map, terrain.beyondReach, w, time, camera, view.width, view.height);
     }
   }
@@ -2458,7 +2749,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     if (oceanOn) water.PrepareOcean(waterRipples, winterWater, surf, waterDetail, oceanLift);
   }
   // [stream] streams as water (stream_water.h): their props left out of the models' drawing while the streams' pass draws them
-  streamNow_ = streamWater && look == Look::Modern && haveMap_ && !sidePicture && streams.Any() && streams.Prepare();
+  streamNow_ = streamWater && look == Look::Modern && haveMap_ && !sidePicture && streams.Any() && streams.Prepare(!photoTiled);
   meshes.divertStream = streamNow_;
   // [step2b] the still scenery picked on the card: where it pays, or every frame (and the 3D plants' draws by their lists'
   // counts with it)
@@ -2542,7 +2833,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   if (!extraView) PrepareAhead();  // [hitches] ([views] once a frame)
   // (icons and bars at the screen's size: the scene's view with the screen's numbers)
   screenView_ = view;
-  if (temporalNow_) screenView_.SetMatrix(motion.Now());  // (icons, bars and what is picked: without the jitter)
+  if (temporalNow_) screenView_.SetMatrix(motion.Now()), screenView_.jitterX = screenView_.jitterY = 0;  // (icons, bars and what is picked: without the jitter)
   if (screenWidth_ != view.width || screenHeight_ != view.height) {
     screenView_.width = screenWidth_;
     screenView_.height = screenHeight_;
@@ -2948,8 +3239,10 @@ void World::ReadSurroundScenery() {
   {  // (their models' files read on the worker threads first, all together)
     std::vector<std::string> kinds;
     std::unordered_set<std::string> seen;
-    for (const MapProp& p : list)
-      if (seen.insert(p.blueprint).second) kinds.push_back(seasonal.Prop(p.blueprint));
+    for (const MapProp& p : list) {
+      const std::string* crest = mapLook.Crest(p.blueprint, p.position.x, p.position.z);  // [m1crest] (none: null)
+      if (seen.insert(crest ? *crest : p.blueprint).second) kinds.push_back(crest ? *crest : seasonal.Prop(p.blueprint));
+    }
     models.PrefetchBlueprints(kinds);
   }
   const float w = static_cast<float>(map.width), h = static_cast<float>(map.height);
@@ -2969,8 +3262,10 @@ void World::ReadSurroundScenery() {
       ++inside;
       continue;
     }
-    auto known = kindModels.find(p.blueprint);
-    const Model* model = known != kindModels.end() ? known->second : kindModels.emplace(p.blueprint, models.Blueprint(seasonal.Prop(p.blueprint))).first->second;
+    const std::string* crest = mapLook.Crest(p.blueprint, p.position.x, p.position.z);  // [m1crest] (none: null, the kind as before)
+    const std::string& kindName = crest ? *crest : p.blueprint;
+    auto known = kindModels.find(kindName);
+    const Model* model = known != kindModels.end() ? known->second : kindModels.emplace(kindName, PropKindModel(models, meshes, mapLook, seasonal, crest, p.blueprint)).first->second;
     if (!model->ok) {
       ++unread;
       continue;
@@ -3400,7 +3695,7 @@ std::string World::OwnProp(const std::string& blueprint) const {
 
 bool World::LandThere(float x, float z) const {
   const float out = std::max({-x, -z, x - static_cast<float>(map.width), z - static_cast<float>(map.height)});
-  return out <= 0 || (mapSurround && surround.Usable() && out < surround.Reach());
+  return out <= 0 || ((mapSurround && !legacyMap) && surround.Usable() && out < surround.Reach());
 }
 
 std::vector<World::MapPropPlace> World::MapPropsIn(float x0, float z0, float x1, float z1) const {
@@ -3420,7 +3715,7 @@ std::vector<World::MapPropPlace> World::MapPropsIn(float x0, float z0, float x1,
 float World::LandHeight(float x, float z) const {
   const float w = static_cast<float>(map.width), h = static_cast<float>(map.height);
   const float out = std::max({-x, -z, x - w, z - h});
-  if (out > 0 && mapSurround && surround.Usable() && out < surround.Reach()) return surround.HeightAt(x, z);
+  if (out > 0 && (mapSurround && !legacyMap) && surround.Usable() && out < surround.Reach()) return surround.HeightAt(x, z);
   return map.Height(Clamp(x, 0, w), Clamp(z, 0, h));
 }
 
@@ -3462,7 +3757,10 @@ void World::PlaceOverlayProps() {
   if (overlayStanding_.empty()) models.PrefetchBlueprints(blueprints);
   std::vector<const Model*> kinds(blueprints.size(), nullptr);  // (looked up when the first of its kind stands)
   auto kind = [&](uint32_t k) {
-    if (!kinds[k]) kinds[k] = models.Blueprint(blueprints[k]);
+    if (!kinds[k]) {
+      kinds[k] = models.Blueprint(blueprints[k]);
+      meshes.NoteFinish(kinds[k], blueprints[k], overlayProps_.kinds[k]);  // [m1finish]
+    }
     return kinds[k];
   };
   // (gone, or changed: taken away)
@@ -3702,7 +4000,7 @@ void World::OpenOverlay(const std::string& mapPath) {
   propsByPlace_.clear();
   overlayCellOf_.clear();
   ownPropsBeside.clear();
-  if (!mapOverlay || mapPath.empty()) return;
+  if (!mapOverlay || legacyMap || mapPath.empty()) return;  // [legacycampaign]
   if (overlayFrom.empty()) ownPropsBeside = moho::Vfs::Normalize(mapPath.substr(0, mapPath.find_last_of('/') + 1) + "x"), ownPropsBeside.pop_back();
   const std::string beside = mapPath.substr(0, mapPath.find_last_of('/') + 1) + "overlay/";
   std::string why;
@@ -3711,7 +4009,20 @@ void World::OpenOverlay(const std::string& mapPath) {
     std::ifstream in(overlayFrom + "/" + name, std::ios::binary);
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   };
-  const std::string materials = read("materials.json"), heights = read("heights.bin"), painted = read("paint.bin"), props = read("props.bin");
+  // [setonsastra] Astra's SETONS_R (World::astraMap) its heights, and with her light (setonsAstraLight) her materials, where
+  // they are there beside the overlay's own: read in their place
+  const bool astra = astraMap;
+  auto readOr = [&](const char* name, const char* astraName) {
+    if (astra) {
+      std::string own = read(astraName);
+      if (!own.empty()) {
+        printf("render: the map's overlay: %s in place of %s (Astra's SETONS_R)\n", astraName, name);
+        return own;
+      }
+    }
+    return read(name);
+  };
+  const std::string materials = (setonsAstraLight ? readOr("materials.json", "materials_astra.json") : read("materials.json")), heights = readOr("heights.bin", "heights_astra.bin"), painted = read("paint.bin"), props = read("props.bin");
   if (!props.empty()) {  // [props] (placed with the map's own)
     const bool good = overlayProps_.Read(props, map.width, map.height, &why);
     for (std::string& k : overlayProps_.kinds) k = OwnProp(k);  // [rocks]
@@ -4009,7 +4320,19 @@ void World::ApplyPropEvent(const FramePropEvent& e) {
     ++propsGone;
     return;
   }
-  const Model* model = PropModel(e.blueprint, e.mesh);
+  const Model* model = nullptr;
+  if (ofMap && !mapLook.crests.empty() && static_cast<size_t>(e.mapIndex) < map.props.size()) {
+    // [m1crest] a map prop drawn as a crest stays one when the game changes it (Prop.lua's lift at the start, a move), as
+    // long as it is the same blueprint and not its wreck: its place in the map file decides, as when it was laid
+    const MapProp& laid = map.props[static_cast<size_t>(e.mapIndex)];
+    std::string mesh = e.mesh;
+    for (char& c : mesh) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool wreck = mesh.size() > 6 && mesh.compare(mesh.size() - 6, 6, "_wreck") == 0;
+    if (const std::string* crest = wreck || moho::Vfs::Normalize(e.blueprint) != moho::Vfs::Normalize(laid.blueprint) ? nullptr
+                                       : mapLook.Crest(laid.blueprint, laid.position.x, laid.position.z))
+      model = PropKindModel(models, meshes, mapLook, terrain.SeasonOf(), crest, laid.blueprint);
+  }
+  if (!model) model = PropModel(e.blueprint, e.mesh);
   PlacedProp placed{model && model->ok ? model : nullptr, Mat4::Identity()};
   if (placed.model) {
     placed.world = Mat4::FromTRS({e.position[0], e.position[1], e.position[2]}, Quat{e.orientation[0], e.orientation[1], e.orientation[2], e.orientation[3]}, model->scale);
@@ -4445,6 +4768,7 @@ void World::WatchDeaths(const Frame& frame, const std::vector<Vec3>& armyColors)
 void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
   auto colorOf = [&](uint32_t army) { return armyColors.empty() ? Vec3{0.6f, 0.6f, 0.6f} : armyColors[army % armyColors.size()]; };
   TakeDueCombat(static_cast<double>(frame.tick) + frame.blend);  // (hits, impacts, health whose beat is shown now: combat_)
+  PushShips(frame);  // [shipmotion]
   // [fogglow] who died and whether the army saw them (its own side's always; another's seen now or at some time)
   if (sight.On() && !extraView) {
     for (const FrameUnit& u : frame.units)
@@ -4594,7 +4918,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
   };
   stealthFields_.clear();
   cloakedNow_ = 0;
-  if (stealthLook)
+  if (stealthLook && look == Look::Modern)
     for (const FrameUnit& u : frame.units)
       if (!u.dead && u.stealthField > 0 && ourSide(u)) stealthFields_.push_back({u.position[0], u.position[2], u.stealthField});
   BeginUnits(frame);  // [unitwork]
@@ -4614,6 +4938,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
                               ? Known(unitModels_, u.blueprint, frame.blueprints->size(), [&] { return models.Unit(dying); })
                               : nullptr;
       // [debrishull] (a ship whose baked parts were thrown: its hull without them, posed by its sinking as the ship)
+      const Model* const whole = body;
       if (body && body->ok)
         if (const Model* hull = debris.HullFor(u.id)) body = hull;
       if (debris.Replaced(u.id)) body = nullptr;  // [debrisairsea] (an aircraft down: its baked pieces are it now)
@@ -4624,8 +4949,15 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
         pose.next = frame.bones.data() + u.nextFirstBone;
         pose.nextCount = u.nextBoneCount;
         pose.blend = frame.blend;
-        meshes.Add(body, Mat4::FromTRS({u.position[0], u.position[1], u.position[2]}, Quat{u.orientation[0], u.orientation[1], u.orientation[2], u.orientation[3]}, body->scale),
-                   colorOf(u.Army()), u.fractionComplete, &pose, nullptr, nullptr, u.id + 1);
+        Vec3 lies{u.position[0], u.position[1], u.position[2]};
+        Quat turned{u.orientation[0], u.orientation[1], u.orientation[2], u.orientation[3]};
+        if (ShipMotion::Pose own; shipMotion && !sidePicture && shipsMotion.Leaving(u.id, (static_cast<double>(frame.tick) + frame.blend) * 0.1, &own)) {  // [shipmotion] (from the pose it was hit in, not level at once)
+          // (as RideWaves: how near the surface it lies, and as deep in the sea as it was when it was hit)
+          const float off = std::fabs(lies.y - map.water.elevation), near = std::clamp((0.5f - off) / 0.3f, 0.0f, 1.0f);
+          lies.y += own.rise * near - HullSink(whole) * own.settled;
+          TiltTo(own.slopeX * near, own.slopeZ * near, &turned);
+        }
+        meshes.Add(body, Mat4::FromTRS(lies, turned, body->scale), colorOf(u.Army()), u.fractionComplete, &pose, nullptr, nullptr, u.id + 1);
         if (const WearLook* w = WearOf(u.id)) meshes.Wear(*w);  // (its scars go down with it)
         ++dyingDrawn;
         // (ripples: a ship going down, a plane coming down into the water)
@@ -4697,12 +5029,14 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       if (!selectionMarks) {
         // (none: a cinematic's)
       } else if (isSelected && haveBrackets_) {  // the original's brackets about it, turned as the unit is
-        AddBrackets(0, position, orientation, *kind, bracketed);
+        AddBrackets(0, position, orientation, *kind, bracketed, (u.layer & 0x30) != 0, u.id);
       } else if (isSelected) {  // (the game's pictures are not there: a ring)
-        const Vec3 forward = Rotate(orientation, {0, 0, 1});
-        decals.AddMark(selectionRing_, position, kind->selectionX * 2.2f, kind->selectionZ * 2.2f, std::atan2(forward.x, forward.z));
+        const Vec3 forward = Rotate(orientation, {0, 0, 1}), up = Rotate(orientation, {0, 1, 0});
+        const bool flying = (u.layer & 0x30) != 0;
+        decals.AddMark(selectionRing_, position + Vec3{0, flying ? 0.12f : 0.0f, 0}, kind->selectionX * 2.2f, kind->selectionZ * 2.2f, std::atan2(forward.x, forward.z), true, flying ? &up : nullptr,
+                       (uint64_t{u.id} + 1) << 4, position);
       } else if (u.id == hover && hoverKind >= 1 && hoverKind <= 3 && haveBrackets_) {
-        AddBrackets(hoverKind, position, orientation, *kind, bracketed);
+        AddBrackets(hoverKind, position, orientation, *kind, bracketed, (u.layer & 0x30) != 0, u.id);
       }
     }
     const bool freshModel = u.blueprint >= unitModels_.size() || !unitModels_[u.blueprint].known;  // [groundfix]
@@ -4825,7 +5159,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       Quat drawTurn = orientation;
       Ocean::Bob rode;  // [hulls]
       float sunk = 0;
-      const bool riding = !sidePicture && !building && !u.dead && RideWaves(model, &drawAt, &drawTurn, &rode, &sunk);  // ([whitecaps] the effects on its bones too)
+      const bool riding = !sidePicture && !building && !u.dead && RideWaves(model, &drawAt, &drawTurn, &rode, &sunk, u.id);  // ([whitecaps] the effects on its bones too)
       Pose pose;
       pose.now = frame.bones.data() + u.firstBone;
       pose.nowCount = u.boneCount;
@@ -4938,8 +5272,9 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       }
       // [stealthlook] hidden from radar (its stealth on, or within an allied stealth field), the player's side alone: a faint
       // shimmering veil a little out from its body
-      bool veiled = stealthLook && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u) && (u.intelOn & 1) != 0;
-      if (stealthLook && !veiled && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u))
+      const bool veils = stealthLook && look == Look::Modern;  // (the original look draws nothing for radar stealth, as the original)
+      bool veiled = veils && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u) && (u.intelOn & 1) != 0;
+      if (veils && !veiled && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u))
         for (const StealthField& f : stealthFields_)
           if ((u.position[0] - f.x) * (u.position[0] - f.x) + (u.position[2] - f.z) * (u.position[2] - f.z) < f.radius * f.radius) {
             veiled = true;
@@ -4969,7 +5304,8 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       if (veiled) {  // ([stealthlook] its veil, after its wear: Wear takes the model added last)
         // [violetveil] (a Cybran unit's: the original's violet crackle; the others' the pale cyan shimmer)
         const bool violet = violetVeil && UnitFaction(blueprint) == "cybran";
-        const Vec3 tint = violet ? Vec3{0.46f, 0.30f, 0.95f} : Vec3{0.35f, 0.62f, 0.78f};
+        Vec3 tint = violet ? Vec3{0.46f, 0.30f, 0.95f} : Vec3{0.35f, 0.62f, 0.78f};
+        if (violet && blueprint.size() == 7 && (blueprint[0] | 32) == 'u' && (blueprint[1] | 32) == 'r' && (blueprint[2] | 32) == 'l' && blueprint.compare(3, 4, "0401") == 0) tint = tint * scathisVeil;  // [scathisstealth]
         // ([veilshake] no key of its own: Chris's second test, 2026-11-04, "stealth overlay shakes units and structures up and
         // down very fast". The veil is the unit's own model again, so with the unit's key it took the unit's place in the
         // motion's memory (MeshRenderer::Prepare keeps one place per key, the last model added under it: the veil, 1.035 the
@@ -4989,6 +5325,11 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       if (surfNow_ && u.Seen() && !asRemembered && fractionComplete >= 1) ask.wants |= UnitAsk::Spray;
       // ripples where it floats, hovers or wades in the water (what the army sees)
       if (u.Seen() && !asRemembered && !extraView) ask.wants |= UnitAsk::Ripples;
+      if (water.ripples.shipWaves && haveMap_ && !building && !u.dead && u.fractionComplete >= 1 && std::fabs(u.position[1] - map.water.elevation) < 0.02f &&
+          u.blueprint < frame.blueprints->size()) {  // [shipwaves]
+        const ShipKind& kind = ShipKindOf(u.blueprint, (*frame.blueprints)[u.blueprint]);
+        ask.ship = kind.rides && !kind.hover;
+      }
       // [floatfoam] (what floats, for the modern water: no foam slab under its floats)
       if (u.Seen() && !asRemembered) ask.wants |= UnitAsk::Afloat;
       // a wake, when it goes on the water: by how far it has come since the frame before
@@ -5080,6 +5421,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
     // (a shot's model is an effect's: the remastered look takes the visuals track's where there is one)
     if (shotsLook_ != effectsLook) {
       shotModels_.clear();
+      effects.ForgetShotKinds();  // [shotlight]
       shotsByUnit_.clear();
       shotsLook_ = effectsLook;
     }
@@ -5160,7 +5502,8 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       const bool fire = !model->lods.empty() && model->lods[0].nuke;
       if (left > 0) meshes.Add(model, at, fire ? Vec3{p.age, 0, 0} : Vec3{1, 1, 1}, left);
       // a remastered missile's engine lights the ground under it (its lights list, as a unit's lamps)
-      if (left > 0 && !model->lights.empty()) AddLamps(model, position, orientation, nullptr, nullptr);
+      // ([shotlight] with the shots' lights by their kind it is that light: Effects::LightShots)
+      if (left > 0 && !model->lights.empty() && !(effects.shotKinds && effects.shotLight > 0)) AddLamps(model, position, orientation, nullptr, nullptr);
     } else if (!effects.OnEntity(p.id)) {
       const Vec3 velocity{p.velocity[0], p.velocity[1], p.velocity[2]};
       ribbons.PlainBeam(position - velocity * 0.06f, position, {1.0f, 0.95f, 0.78f}, 0.12f);
@@ -5377,6 +5720,9 @@ void World::PrepareAhead() {
     }
   }
   if (decals.remasteredTarmacs) decals.tarmacs.Ahead();
+  device_->BeginBackgroundPipelines();
+  decals.PrepareAir();  // [seamarks] (wanted with the first click on an aircraft, in either look)
+  device_->EndBackgroundPipelines();
   // [prebuild] the temporal upscaler's (FSR 3) and frame generation's compute pipelines, where they are on (as World::Begin
   // asks for them): a game's load draws its warm frames as photos (World::photo), for which Begin makes neither, so that
   // the game's first frames made them on the frames' thread (Chris's second test, 2026-11-04: 1.53 s and 1.03 s, the
@@ -5437,6 +5783,7 @@ void World::PrepareAhead() {
     }
     if (map.water.present) wakes.Prepare(lifted);
     if (lifted) hullWash.Prepare();
+    if (lifted) decals.PrepareRide();  // [seamarks] (wanted with the first click on a ship)
     device_->EndBackgroundPipelines();
   }
   if (surf && map.water.present) water.surf.PrepareSpray();
@@ -5937,7 +6284,7 @@ void World::Render() {
   // map's ground (that dispatches: before the scene's pass)
   distantLand.Prepare(device_, beyondLand && view.constants.beyond[2] > 0 && !sidePicture, terrain);
   // (surround) the map's sculpted surround: what is drawn made the first time, with the map's colours (that dispatches)
-  surround.Prepare(device_, mapSurround && !terrain.beyondCopies && view.constants.beyond[2] > 0, terrain, distantLand);
+  surround.Prepare(device_, (mapSurround && !legacyMap) && !terrain.beyondCopies && view.constants.beyond[2] > 0, terrain, distantLand);
   // [seasons] leaves in the autumn wind (seasons.h), on a map with an autumn look: which of its broadleaf trees shed this
   // frame (those still standing as they were), and the squares of ground round the camera where its cover grows (the
   // cover's density made the first time, as the ground cover makes it: it dispatches)
@@ -6084,7 +6431,7 @@ void World::Render() {
     sunMask.groundSize[0] = static_cast<float>(map.width);
     sunMask.groundSize[1] = static_cast<float>(map.height);
     sunMask.Compute(&view);
-    terrain.sunMaskRows = sunMask.Rows();
+    if (view.constants.shadowMask[0] > 0) terrain.sunMaskRows = sunMask.Rows();  // ([maskwarm] none where it was not made)
   }
   const float clear[4] = {0.05f, 0.06f, 0.08f, look == Look::Modern ? 1.0f : 0.0f};  // [whitelook] (the original look: no glow where nothing is drawn)
   post.BeginScene(view.width, view.height, clear);
@@ -6115,6 +6462,7 @@ void World::Render() {
     decals.holes.field = deepNow_ && churnedHoles ? trackField.Atlas() : gfx::Texture{};
     decals.holes.kinds = decals.holes.field ? terrain.GroundKinds() : gfx::Texture{};
     decals.holes.constants = deepNow_ ? trackField.Constants() : TrackFieldConstants{};
+    if (temporalNow_ && hide.find("decals") == std::string::npos) decals.TrackMarks();  // [markwhole]
     if (decals.Count() && hide.find("decals") == std::string::npos) {
       // [settled] (the settled scars in view laid into their own picture, in passes of its own; Draw lights it once)
       decals.LaySettled(view, camera, post.Depth(), clock_);
@@ -6214,6 +6562,7 @@ void World::Render() {
     // ground: AmbientOcclusion::sunMask)
     view.constants.shadowMask[0] = 0;
     ao.sunMask = terrain.sunMaskRows;
+    ao.maskAhead = shadowMask && shadowed && look == Look::Modern && !sidePicture && !device_->IndirectDraws() && device_->IndirectDrawsLater();  // [maskwarm]
     ao.sunMaskDepth = terrain.sunMaskRows ? sunMask.Depth() : gfx::Texture{};
     ao.sunMaskWords = sunMask.Words();
     ao.sunMaskHeight = sunMask.Height();
@@ -6325,7 +6674,7 @@ void World::Render() {
       post.ContinueScene();
       lights.Bind();
     }
-    // the campaign's objective areas over the water: on its surface (Decals::AddWater)
+    // the campaign's objective areas over the water: on its surface (Decals::AddWater), and the units' marks there ([seamarks])
     if (decals.AnyWater() && map.water.present && hide.find("decals") == std::string::npos) {
       post.BeginColorOnly();
       lights.Bind();
@@ -6376,6 +6725,19 @@ void World::Render() {
     // (the solid scene and the water, for the upscaler's reactive mask: only where something reads it, the upscaler or
     // the mask's own view; the motion alone, for the blur or the generated frames, copied the whole scene for nothing)
     if (temporalNow_ || motionView == 5) post.KeepOpaque();
+    if (temporalNow_ && decals.AnyChanged() && post.BeginKept()) {  // [markwhole] selection marks just come, moved or gone
+      lights.Bind();
+      decals.ride = haveMap_ && map.water.present && water.ocean.Lifted() ? &water.ocean : nullptr;
+      decals.DrawChanged(view, camera, post.Depth(), clock_);
+    }
+    post.ContinueScene();
+    lights.Bind();
+  }
+  if (decals.AnyInAir() && hide.find("decals") == std::string::npos) {  // [seamarks] the flying units' selection marks
+    Stage("marks in the air");
+    post.BeginColorOnly();
+    lights.Bind();
+    decals.DrawInAir(view, camera, post.Depth(), clock_);
     post.ContinueScene();
     lights.Bind();
   }
@@ -6702,7 +7064,7 @@ void World::TellLooks() {
        "each frame shown once, as made (half the pictures a second of frame generation)"},
       {"the still scenery picked on the card", cardScenery > 0, cardScenery > 0 && !device_->IndirectDraws() ? kNoIndirect : kDrawn,
        "the processor picks the scenery (the same picture)"},
-      {"the sun's shadow worked out once a pixel", shadowMask, shadowMask && !device_->IndirectDraws() ? kNoIndirect : kDrawn,
+      {"the sun's shadow worked out once a pixel", shadowMask, shadowMask && !device_->IndirectDrawsLater() ? kNoIndirect : kDrawn,
        "each surface works out the sun's shadow itself (the same picture)"},
   };
   uint64_t key = modern ? 1 : 2;

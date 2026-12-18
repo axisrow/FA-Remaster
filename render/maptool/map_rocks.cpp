@@ -275,7 +275,7 @@ void MapCommands::RocksKept(RockWork* work, bool made) {
     ServeProp(n);
     picture_->world()->RenewProp(OwnPropPath(n));  // (one of that name that stands there already)
     for (const render::OverlayProp& p : ground_.props->placed)
-      if (ground_.props->kinds[p.kind] == OwnPropPath(n)) ground_.unsaved = true;  // (the map has a copy of the old one)
+      if (ground_.props->kinds[p.kind] == OwnPropPath(n)) ground_.saved = Ground::kOutdated;  // (the map has a copy of the old one: no undo makes it fit again)
   }
   propsOf_.clear();  // (prop_list has them now)
   if (!made || !put) return Failed(why);
@@ -318,9 +318,7 @@ std::string MapCommands::RockWasSet(const RockValues& values) {
   if (from && !(*from == values)) {
     Change change{"rock_set", ground_.layers, ground_.layers, {}, {}, {}, {}, {}};
     change.rockBefore = from, change.rockAfter = std::make_shared<RockValues>(values);
-    const bool unsaved = ground_.unsaved;  // (nothing of the map's)
     Remember(std::move(change));
-    ground_.unsaved = unsaved;
   }
   return RockJson() + "}";
 }
@@ -368,8 +366,8 @@ void MapCommands::ServeProp(const std::string& name) {
   if (!vfs_->Exists(OwnPropPath(name))) vfs_->Mount(PropFolder() + "/" + name, render::kOwnProps + name);
 }
 
-// The player's own props that stand on the open map, copied to it: `folder` gets one folder each.
-bool MapCommands::CopyOwnProps(const std::string& folder, std::string* why) const {
+// The player's own props that stand on the open map, to be copied to it: `folder` gets one folder each.
+bool MapCommands::OwnPropFiles(const std::string& folder, std::vector<std::pair<std::string, std::string>>* out, std::string* why) const {
   std::set<std::string> used;
   for (const render::OverlayProp& p : ground_.props->placed)
     if (const std::string& kind = ground_.props->kinds[p.kind]; kind.starts_with(render::kOwnProps)) used.insert(kind.substr(std::strlen(render::kOwnProps), kind.rfind('/') - std::strlen(render::kOwnProps)));
@@ -377,7 +375,7 @@ bool MapCommands::CopyOwnProps(const std::string& folder, std::string* why) cons
     std::vector<std::pair<std::string, std::string>> files;
     for (const std::string& path : vfs_->FindFiles(render::kOwnProps + name, "*")) files.emplace_back(path.substr(path.rfind('/') + 1), vfs_->ReadFile(path).value_or(""));
     if (files.empty()) return *why = "the files of your own prop " + name + " are not there", false;
-    if (!WriteFiles(folder + "/" + name, files, why)) return false;
+    for (auto& [file, bytes] : files) out->emplace_back(folder + "/" + name + "/" + file, std::move(bytes));
   }
   return true;
 }

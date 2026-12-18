@@ -18,6 +18,14 @@ namespace render {
 
 class Water {
  public:
+  bool astraMap = false;  // [setonsdefault] Astra's SETONS_R map look in this world (World::Open sets it; cinematic.h)
+  // [m1foam] The shore's foam of the map's look file (map_look.h; World::Open sets it before Load): 1, 2 or 3 puts its block
+  // into the modern water's shaders and gives them the mode in groundInfo.z; 0 (none) leaves both as before.
+  int shoreFoam = 0;
+  // [clearwater] ON by default (Chris, 2026-12-16, on the films beside the old water: "the new looks really good"; 0: the
+  // water as before): clear_water.h, its pieces by their bits (1 the shallows' optics, 2 the waves' net of light on
+  // the bed, 4 the wind's lanes, 8 crossing waves; 15 all). Built into the modern pipelines (KeepVariants). Viewer --clear-water [bits].
+  int clearWater = 15;
   Water(gfx::Device* device, TextureCache* textures) : ripples(device), surf(device), ocean(device), device_(device), textures_(textures) {}
 
   // Ripples on the modern look's water (ripples.h; World::waterRipples): a splash at (x, z), `radius` world units
@@ -31,6 +39,7 @@ class Water {
   // each frame the option is on): making them takes a quarter of a second, better at the first frame than in the
   // middle of a game at its first splash.
   void PrepareRipples();
+  void KeepLooks() { KeepVariants(true); }  // [lookswap] (World::Begin, each frame of the modern look: a look switched in a game comes in here)
   // The water's winter pipelines (winter_water.h; World::winterWater), made now if they are not yet (World::Begin, each
   // frame the option is on, so that the first snow brings no pause): `ripples` the one that also reads the ripples'
   // field. The water draws with them while the view's winterWater.x is above 0 (snow lies).
@@ -146,12 +155,26 @@ class Water {
   gfx::Pipeline pipeline_, modern_;
   gfx::Pipeline modernRipples_;  // (the modern water reading the ripples' field: made the first time it is wanted)
   bool ripplesTried_ = false;
+  int clearWaterBuilt_ = 15;  // [clearwater]
   bool mirrorFineBuilt_ = true;  // [mirrorfine] (the mirror's way the modern pipelines were made with)
   bool ownEdgeBandBuilt_ = true;  // [edgesea] (and the edge's band)
   int mirrorGrainBuilt_ = 0;      // [mirrorgrain] (and the mirror's trials)
   float mirrorFootBuilt_[6] = {0.0125f, 0.05f, 2.0f, 0.0f, 0.15f, 0.3f};
   bool foamGridBuilt_ = true;     // [foamgrid] (the ocean's variants made with the foam grid's code: Ocean::foamGrid)
-  void KeepVariants();
+  void KeepVariants(bool start = false);
+  // [lookswap] The same variants with another clearWater, asked for one a frame (each shader's text takes some ms to put
+  // together) and made on the device's own threads beside those drawn (the player
+  // switched it in a game: made at once they stood the picture for two seconds), in their place when all of them are ready.
+  struct Beside {
+    bool asked = false;
+    int clear = 15;
+    gfx::Pipeline modern, ripples, winter[2], surf[8], ocean[32];
+  } beside_;
+  bool shown_ = false;      // (the modern water has been drawn: before that nothing stands in, and they are made at once)
+  int clearRefused_ = -1;   // (a clearWater whose shaders could not be made: not asked for again)
+  template <class F> void EachBeside(F f);
+  void DropBeside();
+  void KeepClear();
   gfx::Pipeline PlainPipeline(std::string* error);  // [edgesea] (the classic look's water)
   gfx::Pipeline modernWinter_[2];  // (winter water: without and with the ripples' field; made the first time wanted)
   bool winterTried_[2] = {false, false};

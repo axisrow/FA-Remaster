@@ -1,6 +1,7 @@
 #include "water.h"
 
 #include "cinematic.h"  // [cinematic]
+#include "setons_astra_misc.h"  // [setonsastra]
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,8 @@
 #include "fx_mirror.h"
 #include "json.h"
 #include "lighting.h"
+#include "clear_water.h"  // [clearwater]
+#include "map_look.h"  // [m1foam]
 #include "ocean.h"
 #include "ray_scene.h"
 #include "surf.h"
@@ -695,7 +698,7 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   // ripples (ripples.h, World::waterRipples): the field's slopes tilt the surface where it lies (fading out
   // toward its edges) and where its cells are not much finer than a pixel (finer, they would flicker); its
   // height moves the waterline a little, and its steepest crests foam
-  float rippleHeight = 0, rippleFoam = 0;
+  float rippleHeight = 0, rippleFoam = 0, shipFoam = 0, shipWaves = 0;
   float2 rippleTilt = 0;
   {
     float2 at = (xz - rippleArea.xy) * rippleArea.z;
@@ -715,6 +718,8 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
       calmN = normalize(calmN + float3(rippleTilt.x, 0, rippleTilt.y));  // [mirrorgrain]
 #endif
       rippleHeight = r.x * shown;
+      shipWaves = saturate(r.w) * shown;  // [shipwaves] (the surface's fourth part: the ships' share of its slopes, over 1 their foam; 0 without them)
+      shipFoam = saturate(r.w - 1) * shown;
       rippleFoam = smoothstep(rippleLook.y, rippleLook.y * 2.5, length(r.yz)) * shown;
     }
   }
@@ -771,7 +776,15 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
 #if RIPPLES
   // (the ripples' relief in the sun: their sides toward it a little brighter, those away from it darker; from the
   // game's height, looking down into the water, this is most of what shows of them)
-  light *= 1 + clamp(dot(rippleTilt, normalize(sunDirection.xz + 1e-5)) * saturate(sunDirection.y * 4) * shadow, -0.45, 0.45);
+  // ([shipwaves] the ships' part of them stronger, and under a storm's clouds too, by the sky's brighter side; `overcast`:
+  // the clouds' shadow alone, under a closed sky: not a hull's or a cliff's on a fair day)
+  float shipRelief = shipWaves * (1 - 0.75 * shipFoam), overcast = 0;
+  float sunny = shadow;
+  [branch] if (shipWaves > 0 || shipFoam > 0) {  // (in a branch: without ships' waves the same numbers to the last bit)
+    overcast = (1 - CloudShadow(i.world)) * smoothstep(0.6, 0.9, skyClouds.x);
+    sunny = shadow * (1 + 1.5 * shipRelief) + overcast * 3.0 * shipRelief;
+  }
+  light *= 1 + clamp(dot(rippleTilt, normalize(sunDirection.xz + 1e-5)) * saturate(sunDirection.y * 4) * sunny, -0.45, 0.45);
 #endif
   // [relief] (Ocean::relief: oceanLook5.x) the water's own colour lit by the waves' faces: those toward the sun (by night the
   // moon) take more of its light and those away from it less (the cosine on the face, `relief` of the way from the level
@@ -999,6 +1012,7 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   // swell's crests and near the eye; from far up the sea is one blue - Chris, 2026-10-13: "too
   // sparkly ... the white should blend in more")
   float open = saturate(1 - much * 8);
+  float shipWhite = 1;  // [shipwaves] (fresh from the screws it stands out of a storm's old grey foam)
 #if OCEAN
   float wisps = 0;  // [ocean] (its own whitecaps and their streaks instead: below)
 #else
@@ -1012,6 +1026,23 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
   foam = saturate(foam + fronts * smoothstep(0.42, 0.66, lace) * 0.55 + crest * saturate(swell.x * 14 + 0.25));
 #if RIPPLES
   foam = saturate(foam + rippleFoam * smoothstep(0.35, 0.7, lace) * 0.35);
+  // [shipwaves] what ships leave white: a web of fine threads where the foam was made, closed while it is fresh, wider and
+  // thinner meshed as it ages, over a faint milkiness of the air still in the water
+  [branch] if (shipFoam > 0.01) {
+    float2 q = xz + N.xz * 0.12;
+    float t = time * 0.15;
+    float3 fine = saturate(1.5 - grain * float3(8, 18, 40));
+    q += (float2(CloudNoise(float3(q * 1.3, t)), CloudNoise(float3(q * 1.3 + 8.7, t))) - 0.5) * 0.7;  // (no even mesh)
+    float3 web = 1 - saturate(abs(float3(CloudNoise(float3(q * 3.7, t)) - CloudNoise(float3(q * 3.7 + 17.3, t)),
+                                         CloudNoise(float3(q * 9.1, t * 2)) - CloudNoise(float3(q * 9.1 + 5.1, t * 2)),
+                                         CloudNoise(float3(q * 21.0, t * 3)) - CloudNoise(float3(q * 21.0 + 9.4, t * 3)))) * float3(2.6, 3.0, 3.0));
+    float threads = dot(lerp(0.5, web, fine), float3(0.36, 0.36, 0.28));
+    // (thick in one place, thin in the next: it was churned up in gouts, not laid by a brush)
+    float much = saturate(shipFoam * 1.05 * lerp(0.45, 1.40, CloudNoise(float3(xz * 0.9, t * 0.5))));
+    float open = 1 - 0.80 * much;
+    foam = saturate(foam + smoothstep(open - 0.12, open + 0.42, threads) * (0.18 + 0.56 * much) + much * much * 0.08);
+    shipWhite = 1 + 0.9 * much * overcast * saturate(sunDirection.y * 4);
+  }
 #endif
 #if OCEAN
   // [ocean] the whitecaps where the waves fold, and the foam they leave drifting downwind ([whitecaps] ocean.h,
@@ -1026,10 +1057,14 @@ float4 PS(VOut i, out uint coverage : SV_Coverage) : SV_Target {
 #if WINTER
   // (winter water: the foam greyer, none on the ice and slush, which lie over the water)
   foam *= 1 - ice.cover;
-  color = lerp(color, (light + lamps) * (0.85 * (1 - 0.3 * winterWater.x)), foam * 0.94);
+  float3 foamLight = (light + lamps) * (0.85 * (1 - 0.3 * winterWater.x));
+  [branch] if (shipWhite > 1) foamLight *= shipWhite;
+  color = lerp(color, foamLight, foam * 0.94);
   color = lerp(color, ice.albedo * (light + lamps), ice.cover);
 #else
-  color = lerp(color, (light + lamps) * 0.85, foam * 0.94);
+  float3 foamLight = (light + lamps) * 0.85;
+  [branch] if (shipWhite > 1) foamLight *= shipWhite;
+  color = lerp(color, foamLight, foam * 0.94);
 #endif
 #if OCEAN
   // [whitecaps] (white where fresh, greyer as it ages; nothing mirrored and no glint where it lies). Lit as the matt white it
@@ -1465,7 +1500,7 @@ struct WaterConstants {
   float normalRepeat[4];
   float movement[4][4];
   float cameraRight[4], cameraUp[4], cameraBack[4];  // (the modern water's)
-  float groundInfo[4];                                // [floatfoam] (the modern water's: x the ground's height unit, 0 none)
+  float groundInfo[4];                                // [floatfoam] (the modern water's: x the ground's height unit, 0 none; [m1foam] z the shore foam's mode)
   float fxMirror[4];                                  // [fxmirror] (the modern water's: x 1 = the mirrored effects' picture is bound)
   float rippleArea[4], rippleLook[4];                // (the modern water's with ripples: given only to it)
   float surfArea[4], surfLook[4], surfLook2[4], surfLook3[4];  // [surf] (the modern water's with the surf: given only to it)
@@ -1518,7 +1553,12 @@ gfx::Pipeline Water::ModernPipeline(bool ripples, std::string* error, bool winte
                        "#define SAMPLES " + std::to_string(gSceneSamples) + "\n" + kViewShaderBlock + RayShaders() + kLightingShaderBlock +
                        kGlintShaderBlock + (winter ? kWinterWaterShaderBlock : "") + (surf ? kSurfShaderBlock : "") + (ocean ? kOceanShaderBlock : "") +
                        kModernShader;
+  const std::string plain = modern;  // [splicefall] (without what the lines below lay into it)
   ApplyCinematic(&modern, CinematicPart::kWater);  // [cinematic] (nothing when off)
+  ApplySetons77(&modern, CinematicPart::kWater, astraMap);   // [setons77] (nothing when off)
+  ApplySetonsAstraMisc(&modern, AstraMiscPart::kWater, astraMap);  // [setonsastra] (nothing when off)
+  ApplyShoreFoam(&modern, shoreFoam);  // [m1foam] (nothing when off)
+  ApplyClearWater(&modern, clearWaterBuilt_, ocean);  // [clearwater] (nothing when off)
   gfx::PipelineDesc pd;
   pd.name = winter ? (ripples ? "water, modern, ripples, winter" : "water, modern, winter") : ripples ? "water, modern, ripples" : "water, modern";
   if (surf) pd.name = winter ? (ripples ? "water, modern, ripples, winter, surf" : "water, modern, winter, surf") : ripples ? "water, modern, ripples, surf" : "water, modern, surf";
@@ -1536,6 +1576,11 @@ gfx::Pipeline Water::ModernPipeline(bool ripples, std::string* error, bool winte
   pd.alphaWrite = false;
   pd.depthTest = false;
   pd.depthTarget = false;
+  gfx::Pipeline made = device_->CreatePipeline(pd, error);
+  if (made || modern == plain) return made;
+  // [splicefall] (what was laid into the source does not compile: the water as it is without it, not no water at all)
+  fprintf(stderr, "render: the water's added looks do not compile (%s): drawn without them (%s)\n", pd.name, error ? error->c_str() : "");
+  pd.vertexSource = pd.pixelSource = plain;
   return device_->CreatePipeline(pd, error);
 }
 
@@ -1544,18 +1589,93 @@ gfx::Pipeline Water::ModernPipeline(bool ripples, std::string* error, bool winte
 // by a level here and there): when mirrorFine or ownEdgeBand has changed since, all of them are dropped and made again
 // (the ones of the variants made the first time they are wanted: when next wanted). Called first by every Prepare and
 // by DrawWith.
-void Water::KeepVariants() {
-  if (!modern_ || (mirrorFine == mirrorFineBuilt_ && ownEdgeBand == ownEdgeBandBuilt_ && mirrorGrain == mirrorGrainBuilt_ &&
-                   std::equal(mirrorFoot, mirrorFoot + 6, mirrorFootBuilt_)))
+template <class F> void Water::EachBeside(F f) {
+  f(beside_.modern), f(beside_.ripples);
+  for (gfx::Pipeline& p : beside_.winter) f(p);
+  for (gfx::Pipeline& p : beside_.surf) f(p);
+  for (gfx::Pipeline& p : beside_.ocean) f(p);
+}
+
+void Water::DropBeside() {
+  if (!beside_.asked) return;
+  EachBeside([&](gfx::Pipeline& p) {
+    if (p) device_->Destroy(p);
+    p = {};
+  });
+  beside_.asked = false;
+}
+
+// [lookswap] clearWater switched while the water is drawn: the variants there are, asked for with the new one; drawn as before
+// until every one is made, then all at once in their place.
+void Water::KeepClear() {
+  if (beside_.asked && beside_.clear != clearWater) DropBeside();
+  if (clearWater == clearWaterBuilt_ || clearWater == clearRefused_) return;
+  if (!beside_.asked) beside_.asked = true, beside_.clear = clearWater;
+  // (one a frame, of those drawn with now that have none beside: also one wanted for the first time since)
+  std::string why;
+  bool one = false, refused = false;
+  auto want = [&](const gfx::Pipeline& drawn, gfx::Pipeline& beside, auto make) {
+    if (one || !drawn || beside) return;
+    one = true;
+    const int was = clearWaterBuilt_;
+    clearWaterBuilt_ = clearWater;  // (what ModernPipeline reads)
+    device_->BeginBackgroundPipelines();
+    beside = make();
+    device_->EndBackgroundPipelines();
+    clearWaterBuilt_ = was;
+    refused = !beside;
+  };
+  want(modern_, beside_.modern, [&] { return ModernPipeline(false, &why); });
+  want(modernRipples_, beside_.ripples, [&] { return ModernPipeline(true, &why); });
+  for (int k = 0; k < 2; ++k) want(modernWinter_[k], beside_.winter[k], [&] { return ModernPipeline(k != 0, &why, true); });
+  for (int k = 0; k < 8; ++k) want(modernSurf_[k], beside_.surf[k], [&] { return ModernPipeline((k & 1) != 0, &why, (k & 2) != 0, true, (k & 4) != 0); });
+  for (int k = 0; k < 32; ++k)
+    want(oceanPipes_[k], beside_.ocean[k], [&] { return ModernPipeline((k & 1) != 0, &why, (k & 2) != 0, (k & 4) != 0, (k & 8) != 0, true, (k & 16) != 0); });
+  if (one && !refused) return;
+  bool ready = true, made = !refused;
+  EachBeside([&](gfx::Pipeline& p) { ready = ready && (!p || device_->PipelineReady(p)); });
+  if (!ready && !refused) return;
+  EachBeside([&](gfx::Pipeline& p) { made = made && (!p || device_->PipelineMade(p)); });
+  if (!made) {
+    fprintf(stderr, "render: the water cannot be drawn with its looks changed (--clear-water %d): left as it is\n", clearWater);
+    clearRefused_ = clearWater;
+    DropBeside();
     return;
+  }
+  auto take = [&](gfx::Pipeline& to, gfx::Pipeline& from, bool* tried) {
+    if (to) device_->Destroy(to);
+    to = from, from = {};
+    if (tried) *tried = static_cast<bool>(to);
+  };
+  take(modern_, beside_.modern, nullptr);
+  take(modernRipples_, beside_.ripples, &ripplesTried_);
+  for (int k = 0; k < 2; ++k) take(modernWinter_[k], beside_.winter[k], &winterTried_[k]);
+  for (int k = 0; k < 8; ++k) take(modernSurf_[k], beside_.surf[k], &surfTried_[k]);
+  for (int k = 0; k < 32; ++k) take(oceanPipes_[k], beside_.ocean[k], &oceanTried_[k]);
+  clearWaterBuilt_ = beside_.clear;
+  beside_.asked = false;
+}
+
+// `start`: called at a frame's start, where what is drawn may change; in the middle of one it stays as it is.
+void Water::KeepVariants(bool start) {  // (KeepLooks: once a frame)
+  if (!modern_) return;
+  const bool same = mirrorFine == mirrorFineBuilt_ && ownEdgeBand == ownEdgeBandBuilt_ && mirrorGrain == mirrorGrainBuilt_ && std::equal(mirrorFoot, mirrorFoot + 6, mirrorFootBuilt_);
+  if (same && clearWater == clearWaterBuilt_ && !beside_.asked) return;
+  if (same && shown_) {  // [lookswap]
+    if (start) KeepClear();
+    return;
+  }
+  DropBeside();
   const bool wasFine = mirrorFineBuilt_, wasBand = ownEdgeBandBuilt_;
   const int wasGrain = mirrorGrainBuilt_;  // [mirrorgrain]
+  const int wasClear = clearWaterBuilt_;   // [clearwater]
   float wasFoot[6];
   std::copy(mirrorFootBuilt_, mirrorFootBuilt_ + 6, wasFoot);
   std::copy(mirrorFoot, mirrorFoot + 6, mirrorFootBuilt_);
   mirrorFineBuilt_ = mirrorFine;
   ownEdgeBandBuilt_ = ownEdgeBand;
   mirrorGrainBuilt_ = mirrorGrain;
+  clearWaterBuilt_ = clearWater;
   std::string why;
   gfx::Pipeline again = ModernPipeline(false, &why);
   if (!again) {
@@ -1563,6 +1683,7 @@ void Water::KeepVariants() {
     mirrorFine = mirrorFineBuilt_ = wasFine;  // (kept as they were made)
     ownEdgeBand = ownEdgeBandBuilt_ = wasBand;
     mirrorGrain = mirrorGrainBuilt_ = wasGrain;
+    clearWater = clearWaterBuilt_ = wasClear;
     std::copy(wasFoot, wasFoot + 6, mirrorFoot);
     std::copy(wasFoot, wasFoot + 6, mirrorFootBuilt_);
     return;
@@ -1593,6 +1714,7 @@ void Water::PrepareRipples() {
   if (!map_ || !map_->water.present || !modern_) return;
   KeepVariants();
   ripples.Ready();
+  if (ripples.shipWaves) ripples.waves.Ready(Ripples::kCells);  // [shipwaves] (with them, not at the game's first ship)
   if (ripplesTried_) return;
   ripplesTried_ = true;
   std::string why;
@@ -1632,6 +1754,7 @@ void Water::PrepareOcean(bool ripples, bool winter, bool surf, bool wet, bool li
   // ([foamgrid] the ocean's variants made with the foam grid's code while Ocean::foamGrid is on, and made again when it
   // is switched: off, the very shaders they were)
   if (ocean.foamGrid != foamGridBuilt_) {
+    DropBeside();  // [lookswap] (asked for with the other: again)
     foamGridBuilt_ = ocean.foamGrid;
     for (int k = 0; k < 32; ++k) {
       if (oceanPipes_[k]) device_->Destroy(oceanPipes_[k]);
@@ -1670,6 +1793,7 @@ bool Water::Load(const MapData* map, std::string* error) {
     mirrorFineBuilt_ = mirrorFine;  // [mirrorfine]
     ownEdgeBandBuilt_ = ownEdgeBand;  // [edgesea]
     mirrorGrainBuilt_ = mirrorGrain;  // [mirrorgrain]
+    clearWaterBuilt_ = clearWater;    // [clearwater]
     std::copy(mirrorFoot, mirrorFoot + 6, mirrorFootBuilt_);
     pipeline_ = PlainPipeline(error);
     if (!pipeline_) return false;
@@ -1712,6 +1836,7 @@ void Water::DrawModern(const View& view, const Camera& camera, gfx::Texture behi
 void Water::DrawWith(const View& view, const Camera* camera, gfx::Texture behind, gfx::Texture sceneDepth) {
   if (!map_ || !map_->water.present || !pipeline_) return;
   KeepVariants();  // [mirrorfine]
+  shown_ = shown_ || camera;  // [lookswap]
   const MapWater& w = map_->water;
   WaterConstants c = {};
   c.mapSize[0] = static_cast<float>(map_->width);
@@ -1746,12 +1871,15 @@ void Water::DrawWith(const View& view, const Camera* camera, gfx::Texture behind
   if (modern) {
     Vec3 right, up, back;
     camera->Axes(&right, &up, &back);
+    // [shoreline] (a picture shifted by the upscaler's jitter: the line of sight its pixels truly hold)
+    back = view.BackForPixels(right, up, back, std::tan(camera->fovY * 0.5f), static_cast<float>(view.width) / static_cast<float>(std::max(view.height, 1)));
     const float axes[12] = {right.x, right.y, right.z, std::tan(camera->fovY * 0.5f),
                             up.x, up.y, up.z, static_cast<float>(view.width) / static_cast<float>(std::max(view.height, 1)),
                             back.x, back.y, back.z, camera->zNear};
     std::memcpy(c.cameraRight, axes, sizeof axes);
     if (ground_) c.groundInfo[0] = groundUnit_;  // [floatfoam]
     c.groundInfo[1] = shoreSoak ? 1.0f : 0.0f;    // [bigtest]
+    c.groundInfo[2] = static_cast<float>(shoreFoam);  // [m1foam] (0: none, as before)
     c.groundInfo[3] = strongMirror ? 1.0f : 0.0f;  // [seamirror]
     if (fxMirror) {  // [fxmirror]
       c.fxMirror[0] = 1;

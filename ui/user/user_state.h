@@ -773,6 +773,26 @@ struct LookSettings {
   // default: a tank's turret stays turned, a walker lies as it fell), or every wreck in its resting pose (false, as
   // the remaster drew them until then). The renderer's WorldPicture::SetWreckPoses. Console remaster_wreck_poses 0|1.
   bool wreckPoses = true;
+  // Dense Branch Shields (Astra's Cybran shield pattern "Dense branches", her pass74, the renderer's [densebranch]
+  // render::denseBranchShields, f8c1a711; the inventory's row T53, 2026-12-16): where a shield bubble is hit, its
+  // pattern drawn as her dense branches (true, the default: Chris 12-16, "that should be on since it's apart of shield
+  // effects and each faction has that. Like uef hex"), or as the earlier pattern (false, the opt-out). Taken when the
+  // window's picture is made: a change shows from the next map, as the anti-aliasing does. Console
+  // remaster_dense_shields 0|1.
+  bool denseShields = true;
+  // Lighting Prototype (Astra) (the renderer's request 96, render c775dc65 [lightproto]; Chris 12-16: "have it be a
+  // option I can mess with in game ... add these as astras as a new cinematic prototype so when I do the big test I get
+  // another look"): 0 ours (the default); 1 her cinematic lighting, sky from tables and air on every map; 2 that and on
+  // SETONS_R her own Seton's light (her map is the only SETONS_R look). render::SetLightPrototype and WorldPicture::SetLightPrototype, taken when the
+  // window's picture is made (from the next map), as Dense Branch Shields. Console remaster_light_prototype
+  // off|cinematic|setons (0 / 1 / 2 too).
+  int lightPrototype = 0;
+  // Legacy Campaign Look (the renderer's [legacycampaign] render::legacyCampaignLook, ba0440d4; Chris 12-16 via the
+  // engine: "our remaster is the default when you play with the legacy being something you have to manually enable"):
+  // false, the campaign maps (/maps/scca_*, /maps/x1ca_*) in the remaster's look (the default); true, in the original's
+  // own (no remastered surround or its props, no map overlay, no remapped ground; units and effects stay remastered).
+  // Taken by each map as it is begun: from the next map. Console remaster_legacy_campaign 0|1.
+  bool legacyCampaign = false;
   // Land Mirrored in Water (the renderer's WorldPicture::SetStrongWaterMirror, render 507b42ca; Chris to the renderer,
   // 2026-11-17: "Yes, default on"; an option by his rule that a new look keeps the earlier way): without ray tracing
   // the water mirrors land and rocks strongly, as the ray-traced mirror does (true, the default), or as the remaster
@@ -809,6 +829,14 @@ struct LookSettings {
   //    steepest wave faces looked down on catch the sky, so small glints show where the camera looks too; off: as
   //    before. OFF unless chosen (renderer 7617828, Chris 2026-11-06: the sea is better without it); on = 0.3.
   //    Console remaster_sea_sparkle 0|1.
+  //  - clearWater (Water::clearWater 15 / 0, [clearwater]; Chris, 2026-12-16: "Yes, make it default", the old one kept as
+  //    an option): shallows as clear water over their bed, the waves' net of light on it, the wind's lanes, crossing
+  //    waves; off: the water as before. In no preset. Console remaster_clear_water 0|1.
+  //  - shipMotion, clearStreams, shipWaves (World::shipMotion, World::streams.clear 15 / 0, Ripples::shipWaves; the
+  //    renderer's request 98; Chris, 2026-12-16: on by default, each with a switch back): ships swing after the waves and
+  //    answer guns and hits; streams one sees the gravel through; the waves and foam ships draw. The first two need
+  //    Weather Effects, the third Water Ripples. In no preset. Console remaster_ship_motion / _clear_streams /
+  //    _ship_waves 0|1.
   //  - unitDetail (World::unitDetail 1 / 0, render 5ee436a; Chris, a factory's side 'feels too low res'): a grain finer
   //    than a texel in a remastered unit's paint and relief where its textures are magnified (the nearest zoom only;
   //    none at play zoom); off: as before. Console remaster_unit_detail 0|1.
@@ -847,7 +875,7 @@ struct LookSettings {
   //    off: as an ordinary unit. stealthLook (World::stealthLook, ours): the player's own and allied units hidden from
   //    radar in a faint veil; off: as ever. Consoles remaster_cloak_look 0|1, remaster_stealth_veil 0|1.
   bool oceanGlitter = true, shoreSoak = true, remasteredGate = true, ghostLook = true, guideOverGrass = true;
-  bool cloakLook = true, stealthLook = true, seaSparkle = false, unitDetail = true, fineMetal = true;
+  bool cloakLook = true, stealthLook = true, seaSparkle = false, clearWater = true, shipMotion = true, clearStreams = true, shipWaves = true, unitDetail = true, fineMetal = true;
   int cloudLayout = 1;
   bool stormCells = true, starryNight = true;
   // warpInColours (World::warpInColours, the renderer's request 67): a commander's warp-in in its faction's colours;

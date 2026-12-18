@@ -34,15 +34,19 @@
 #include "app/game_session.h"
 #include "app/menu_flight.h"
 #include "app/interface_scripts.h"
+#include "app/stock_builds.h"
 #include "app/window.h"
 #include "core/crash.h"
 #include "core/hostfs.h"
 #include "core/log.h"
+#include "core/placement.h"
+#include "core/record_file.h"
 #include "core/trace.h"
 #include "core/vfs.h"
 #include "maui/control.h"
 #include "maui/texture_info.h"
 #ifdef MOHO64UI_WORLD_PICTURE
+#include "render/cinematic.h"  // (the read-back backdrop: Dense Branch Shields, the Lighting Prototype)
 #include "render/remasters.h"
 #include "render/view.h"
 #include "render/world_picture.h"
@@ -469,10 +473,18 @@ int main(int argc, char** argv) {
   // (and a freeze leaves one too, written from outside by a second run of this program once the main loop has stood
   // for ten seconds: <the crash dump's name without .dmp>.freeze.dmp, user/freeze_dump.h)
   if (dumpName.size() > 4) ui::SetFreezeDumpFile(dumpName.substr(0, dumpName.size() - 4) + ".freeze.dmp");
-#ifdef MOHO64UI_WORLD_PICTURE
   // (at a crash, after the crash's own lines and before the dump: a line the renderer was half-way through printing
-  // on the crashing thread goes into the log too; the engine's batch 168 for the renderer's request 79)
-  CrashSetBeforeReport(render::LogFlush);
+  // on the crashing thread goes into the log too; the engine's batch 168 for the renderer's request 79. And the game's
+  // replay and its proof get what they were given last, at most 2 s waited for (the dump comes after it):
+  // core/record_file.h)
+  CrashSetBeforeReport([] {
+#ifdef MOHO64UI_WORLD_PICTURE
+    render::LogFlush();
+#endif
+    LogFlush();
+    RecordFile::WaitForAll(2000);
+  });
+#ifdef MOHO64UI_WORLD_PICTURE
   // The compiled shaders that came with the build (ui/REQUESTS.md 58, render 250bd4fd; Chris, 2026-11-20: "Yeah ask
   // the renderer about the first start"): a first start with no shaders stored compiled 411 of them inside its first
   // frames, 192 s to a moving picture; with this folder none, 18.5 s (the renderer's numbers). The folder
@@ -495,6 +507,8 @@ int main(int argc, char** argv) {
   // MOHO64UI_CRASH_TEST=log: the same fault taken WHILE THE LOG'S LOCK IS HELD (the engine's LogTestFaultUnderLock, its
   // gate 172): the crash's hook hands the renderer's half line to Logf, which must not wait for that lock (before the
   // engine's LogCrashing it waited for ever: crash lines in the log, no dump, no window).
+  // MOHO64UI_CRASH_TEST=record:<file>: the fault while a game's record still has bytes to write to <file>, a drive that
+  // takes 300 ms a write: they must be in it after the crash.
   if (const char* crashTest = std::getenv("MOHO64UI_CRASH_TEST")) {
     Logf(LogLevel::Info, "moho64ui: MOHO64UI_CRASH_TEST: half a line of the renderer's, then a fault on purpose");
     render::LogPrintf("render: the crash test's half line");
@@ -507,6 +521,12 @@ int main(int argc, char** argv) {
     (void)environment;
 #endif
     if (std::strcmp(crashTest, "log") == 0) LogTestFaultUnderLock();
+    if (std::strncmp(crashTest, "record:", 7) == 0) {
+      if (std::FILE* f = std::fopen(crashTest + 7, "wb")) {  // (never deleted: the crash finds it at work)
+        auto* record = new RecordFile(f, crashTest + 7, [] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); });
+        for (int i = 0; i < 1000; ++i) record->Write("beat " + std::to_string(i) + "\n");
+      }
+    }
     volatile int* nowhere = nullptr;
     *nowhere = 1;
   }
@@ -630,6 +650,9 @@ int main(int argc, char** argv) {
   for (const std::string& folder : moreMaps) {
     if (!vfs.Mount(folder, "/maps")) Logf(LogLevel::Warning, "moho64ui: --maps %s: no such folder", folder.c_str());
   }
+  // (a map's blueprints that its pack could not bring, made from the player's own game files: app/stock_builds.h)
+  const std::vector<ui::StockBuild> stockBuilds = ui::MakeStockBuilds(vfs, false, nullptr);
+  ui::MountStockBuilds(stockBuilds, &vfs);
   for (const std::string& folder : moreMods) {
     if (!vfs.Mount(folder, "/mods")) Logf(LogLevel::Warning, "moho64ui: --mods-folder %s: no such folder", folder.c_str());
   }
@@ -852,9 +875,16 @@ int main(int argc, char** argv) {
   session.waitForWindow = windowed && directWindow;  // (a launched table's picture opens on the window)
   // (the game's time at the PC's clock: a window, or MOHO64UI_REAL_TIME below; then a local game measures its maxSP)
   session.paceByClock = windowed || std::getenv("MOHO64UI_REAL_TIME") != nullptr;
-  // A game in a window: its simulation on all the machine's cores (the engine, Chris's item 20: his snapshot games ran
-  // one thread, as MOHO64_THREADS was unset; the result is the same beat for beat). MOHO64_THREADS, when set, decides.
-  if (windowed && !std::getenv("MOHO64_THREADS")) session.simThreads = static_cast<int>(std::thread::hardware_concurrency());  // (0 if unknown: as unset)
+  // A game in a window: its simulation on eight threads (the machine's own number where it has fewer). Where the L3s
+  // differ in size, the sim's thread runs on the processors of the largest, and its workers too if that one serves
+  // eight cores (Chris, 2026-12-17; all the cores until then; the engine's numbers: core/placement.h
+  // UsePlayerPlacement; the result is the same beat for beat). MOHO64_THREADS, when set, is the count, MOHO64_PLACE
+  // the place; with the workers held there the pool takes no more threads than that L3 has processors, so the old
+  // way is MOHO64_THREADS=<all> with MOHO64_PLACE=sim. Before any Sim is made: the menu flight's is, further down.
+  if (windowed) {
+    const int threads = place::UsePlayerPlacement();  // (0 if unknown: as unset)
+    if (!std::getenv("MOHO64_THREADS")) session.simThreads = threads;
+  }
   session.sky = sky;
   session.replayOut = replayOut;
   session.recordFingerprint = !windowed || std::getenv("MOHO64UI_RECORD_FINGERPRINT") != nullptr;
@@ -864,8 +894,11 @@ int main(int argc, char** argv) {
   if (session.numberTables) cfg.sessionFileNow = [&session] { return session.TableFile(); };
   session.replayMaps = moreMaps;
   session.scanInit = o.init;  // (the replay timeline's scan mounts the game as this program did)
-  session.scanFolders = o.folders;
+  // (with the same answers, so that both mount the same folders: in an installed copy the init file's LOCAL_APPDATA is
+  // ours there too, and its rule to empty the original's shader cache, which the engine blocks, finds nothing to try)
+  session.scanFolders = initAnswers;
   if (!m28Variant.empty()) session.scanMounts.push_back({m28Variant, "/mods/m28-variant"});
+  for (const ui::StockBuild& b : stockBuilds) session.scanMemoryFiles.push_back({b.path, b.text});
   session.remastersModsRoot = remastersModsRoot;
   // (a mod's remasters are mounted in the launch call itself, a frame before the wait for the two reader threads
   // at the load below: they are waited for there first, and the wait's length said when there was one)
@@ -878,6 +911,7 @@ int main(int argc, char** argv) {
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
   };
   for (const auto& [folder, at] : modFixes) session.scanMounts.push_back({folder, at});
+  for (const std::string& folder : moreMods) session.scanMounts.push_back({folder, "/mods"});
   session.scanTicks = scanTicks;
   cfg.launchSession = [&session](lua_State* L, int config, std::string* why) { return session.Launch(L, config, why); };
   cfg.launchNetworkSession = [&session](lua_State* L, int config, net::LobbyCore* lobby, std::string* why) {
@@ -977,9 +1011,16 @@ int main(int argc, char** argv) {
 #ifdef MOHO64UI_WORLD_PICTURE
     // (Not while the window's picture lives: its worlds keep the samples they were made with; it is made anew for
     // other ones when no game's world shows in it, GameSession::EnsureWindowPicture.)
-    if (!session.DrawsToWindow()) render::gSceneSamples = ui::Looks().SceneSamples();
+    // (and, the same way, the switches the player's Dense Branch Shields and Lighting Prototype set: a game's own picture
+    // may have left others, GameSession's read-back OpenPicture)
+    if (!session.DrawsToWindow()) {
+      render::gSceneSamples = ui::Looks().SceneSamples();
+      render::denseBranchShields = ui::Looks().denseShields;
+      render::SetLightPrototype(static_cast<render::LightPrototype>((std::min)(2, (std::max)(0, ui::Looks().lightPrototype))));
+      render::legacyCampaignLook = ui::Looks().legacyCampaign;  // (the Legacy Campaign Look: taken at Open, per map)
+    }
 #endif
-    if (backdrop) backdrop->Begin(ui::Looks().vulkan, ui::Looks().textureDetail, windowed && directWindow);
+    if (backdrop) backdrop->Begin(ui::Looks().vulkan, ui::Looks().textureDetail, windowed && directWindow, ui::Looks().lightPrototype);
   };
   // The front end's state. A new one is made when a game is left (the original makes a new state
   // for every change between front end and game, FA exe 0x885de0).
@@ -1840,6 +1881,7 @@ int main(int argc, char** argv) {
     // The window closed while a game still loads (2026-11-09, the review): the launch is dropped first. With beats in
     // the load its thread parks until a frame serves it, and no frame comes any more, so the wait below never ended:
     // the program stayed on without a window, the preferences were not written, a launcher's .bat never returned.
+    session.closing = true;
     if (session.Loading()) session.End();
     session.WaitForBeat();  // (a beat still on its thread at the end: done before anything looks at the game again)
     if (done < 0) ok = false;

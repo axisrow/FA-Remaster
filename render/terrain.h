@@ -18,6 +18,7 @@
 #include "ground_paint.h"
 #include "json.h"
 #include "layer_looks.h"  // [layerlooks]
+#include "map_look.h"  // [m1ground]
 #include "scmap.h"
 #include "seasons.h"  // [seasons]
 #include "textures.h"
@@ -40,6 +41,7 @@ class Terrain {
   // at any time and is taken by ApplyLooks, once a frame before any pass: a layer's colour goes into a copy of its texture on
   // the card, so that everything that reads the layers follows and no frame costs more.
   LayerLooks looks;
+  bool legacyLook = false;  // [legacycampaign] (World::Open) as stockGround, for an original campaign map in its own look
   bool stockGround = false;  // the game's own ground: remap.json's entry for the map not taken (Load)
   void ApplyLooks();
   // [sculpt] (the map tool's) Ground laid over with red: one byte a vertex of the map, not 0: marked; empty: none. Taken by the
@@ -215,6 +217,15 @@ class Terrain {
   // The remastered ground (remasters.h, kRemasteredTerrain): the open map's path, set before Load, by which its
   // remap.json is looked up; `ultraGround`: its 8k materials in place of the 4k.
   std::string mapPath;
+  bool astraMap = false;  // [setonsdefault] Astra's SETONS_R map look in this world (World::Open sets it; cinematic.h)
+  const struct AstraSetons* astraSetons = nullptr;  // [setonsv123] her look and masks (World::astraSetons; on() when read)
+  // [m1ground] The ground's look of the map's look file (map_look.h; World::Open sets it before Load): level 1 to 8 puts her
+  // blocks into every ground shader made after (ApplyGroundLook) and gives them the level in albedoTile[9].w; 0 (none)
+  // leaves both as before.
+  MapLook::Ground groundLook;
+  // [m1ground] her blocks really went into the ground's shader (Load: an anchor missing leaves it plain, and then Draw gives
+  // it neither the level nor the 1.12 repeats nor the soft blend)
+  bool groundSpliced = false;
   bool ultraGround = false;
   // [groundtier] After a map is opened: how many of its remastered layers were asked at a tier whose files are not there
   // (an install without the ground's 8k pack) and are drawn from their 4k sets. 0: none, or 4k was asked.

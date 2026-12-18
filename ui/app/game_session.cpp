@@ -26,6 +26,7 @@
 #include "core/crash.h"
 #include "core/hostfs.h"
 #include "core/log.h"
+#include "core/record_file.h"
 #include "core/vfs.h"
 #include "core/workers.h"
 #include "draw/draw.h"
@@ -47,6 +48,7 @@
 #include "sim/terrain.h"
 
 #ifdef MOHO64UI_WORLD_PICTURE
+#include "render/cinematic.h"  // (Dense Branch Shields, Lighting Prototype: switches taken before the pipelines are made)
 #include "render/json.h"
 #include "render/remasters.h"
 #include "render/view.h"
@@ -79,6 +81,15 @@ extern const char kBuildCommit[];
 
 #ifdef MOHO64UI_WORLD_PICTURE
 namespace {
+// The water's four looks of 2026-12-16, each with the picture of before as Off (the renderer's requests 98 and [clearwater]):
+// all the pieces of one, or none. Switched in a running game, Clear Water makes its pipelines anew in one frame, Clear Streams
+// four (a map with streams only), Ship Waves three the first time it is on, Ship Motion none.
+void WaterLooks(render::World& w, const LookSettings& looks) {
+  w.water.clearWater = looks.clearWater ? 15 : 0;
+  w.shipMotion = looks.shipMotion;
+  w.streams.clear = looks.clearStreams ? 15 : 0;
+  w.water.ripples.shipWaves = looks.shipWaves;
+}
 // The player's looks that are the world's own switches (the Options menu's Remastered tab), on `w`: each frame on the
 // world shown (Picture::SetScene), and on a game's world before it opens behind the window's picture (BeginWindowMap's
 // `before`: what its opening and its unseen first frames make is then made for them). `photoLook`: the Photographic
@@ -117,6 +128,7 @@ void WorldLooks(render::World& w, const LookSettings& looks, bool photoLook) {
   // (the renderer's looks from Chris's big test, each with the earlier look as Off: LookSettings)
   w.water.ocean.glitter = looks.oceanGlitter ? 1 : 0;  // (Ocean Glitter)
   w.water.ocean.nearSparkle = looks.seaSparkle ? 0.3f : 0.0f;  // (Sea Sparkle, render 03fc92c; 0.3 on: render 7617828)
+  WaterLooks(w, looks);  // (Clear Water, Ship Motion, Clear Streams, Ship Waves)
   w.unitDetail = looks.unitDetail ? 1.0f : 0.0f;  // (Close-up Detail, render 5ee436a)
   w.unitFineMetal = looks.fineMetal ? 1.0f : 0.0f;  // (Fine Metal Detail, render cf465635; on unless chosen)
   // (Cloud Layout: Even 0, Mixed 1, Varied 2; render b6e66de, request 56, and 135feb4a, request 75)
@@ -170,6 +182,14 @@ void PictureLooks(render::WorldPicture& p, const LookSettings& looks) {
   p.SetWreckPoses(looks.wreckPoses);
   p.SetStrongWaterMirror(looks.strongWaterMirror);
   p.SetMinimapMeshes(looks.minimapLod != 0);
+}
+// The sky as the map was opened with (WindowPicture::OpenSky, kept at the menu's swap), back on a world the menu dressed.
+template <class OpenSky>
+void SkyAsOpened(render::World& w, const OpenSky& s) {
+  if (!s.taken) return;
+  w.timeOfDay = s.timeOfDay, w.cloudCover = s.cloudCover, w.rain = s.rain, w.snow = s.snow, w.fog = s.fog;
+  w.wet = s.wet, w.snowLying = s.snowLying, w.climate = s.climate;
+  w.cinematicHaze = s.cinematicHaze;  // (a replay's cinematic camera: the renderer's own again)
 }
 // A game's sky on its world (GameSession::Sky): the map's edge, and a kind of weather that stays set with the values
 // the renderer's own kinds have (render/weather.cpp, kKinds) and with what that weather has done to the ground by now
@@ -873,6 +893,10 @@ void FlightLooks(render::WorldPicture& p, std::function<void(render::World&)>* b
   p.SetGroundDetail(looks.groundDetail);
   *before = [looks](render::World& w) { WorldLooks(w, looks, true); };
 }
+// The dusk background's `before`: the player's water alone (built as its map opens).
+std::function<void(render::World&)> PlayersWater() {
+  return [looks = Looks()](render::World& w) { WaterLooks(w, looks); };
+}
 // The flight's look once its world shows (after SwapMap or RestartMap, nothing held), by setters the renderer names as
 // acting per frame (R2): the PLAYER'S looks, ray tracing included (the renderer's R4 at 4K, 2026-11-09: full looks
 // 8.0 / 10.0 ms median / p95 over the whole battle, the lighter look 6.4 / 7.7, "keep the player's full looks: 8 ms is
@@ -910,6 +934,8 @@ struct GameSession::WindowPicture {
   render::WorldPicture picture;
   bool vulkan = false;  // what it was made with: the player's Graphics API, the scene's samples (gSceneSamples)
   int samples = 0;
+  bool denseShields = false;  // (and Dense Branch Shields: render::denseBranchShields, read as the shields' pipelines are made)
+  int lightPrototype = 0;     // (and the Lighting Prototype: render::SetLightPrototype, read as pipelines and maps are made)
   // The world shown, and the map opening behind (Menu or Game; None: none).
   enum class Kind { None, Menu, Game, Left };  // (Left: the world of a game that is over, not shown)
   Kind shows = Kind::None;
@@ -925,7 +951,10 @@ struct GameSession::WindowPicture {
     int textureDetail = -1;
     int season = -1;  // (0 summer, 1 autumn: LookSettings::season)
     bool rays = false;  // (ray tracing on as it opened: its shaders built, where the card can)
-    bool operator==(const OpenedWith& o) const { return textureDetail == o.textureDetail && season == o.season && rays == o.rays; }
+    bool clearWater = true;  // (its water's pipelines are built for it: another one mid-way is built in one frame)
+    bool operator==(const OpenedWith& o) const {
+      return textureDetail == o.textureDetail && season == o.season && rays == o.rays && clearWater == o.clearWater;
+    }
   };
   OpenedWith pendingWith, shownWith;
   // The world's sky as its map opened it (taken at the menu's swap, before the evening was laid on: Backdrop::Dress),
@@ -1462,6 +1491,7 @@ std::unique_ptr<GameSession::Timeline> GameSession::NewScan(const std::string& f
   args.folders = scanFolders;
   args.maps = replayMaps;
   args.mounts = scanMounts;
+  args.memoryFiles = scanMemoryFiles;
   args.skipMounts = scanSkips;
   args.modUids = uids;
   args.replay = file;
@@ -1542,7 +1572,7 @@ void GameSession::LetGoOfScan(std::unique_ptr<Timeline> scan) {
   }
 }
 
-// A game played: its replay file as written so far (StartReplayFile, Record: every beat's orders flushed as they go)
+// A game played: its replay file as written so far (StartReplayFile, Record; Flush before it is read)
 // scanned from its start, with the game's own mods, to the end of what it holds. The file is read once when the scan
 // begins (ScanReplayMoments), so the beats the game runs on after that are not in it.
 ReplayTimelineSource* GameSession::GameMoments(bool start) {
@@ -1564,6 +1594,7 @@ ReplayTimelineSource* GameSession::GameMoments(bool start) {
     postgameAt_ = now;
     Logf(LogLevel::Info, "moho64ui: the game's moments for its score screen: %s scanned to tick %u (%s)", currentReplay.c_str(), now,
          GameOver() ? "the game is over" : "the score screen asked while the game runs");
+    replay_->Flush();  // (its reader: all that was given is in the file first)
     postgame_ = NewScan(currentReplay, std::string(), modUids_, now, 0, "the game's moments");  // (the file still grows: not kept)
   }
   return postgame_.get();
@@ -1579,14 +1610,14 @@ void GameSession::ObservePlayed(const Sim& sim) {
 void GameSession::CloseReplayFile() {
   if (!replay_) return;
   WaitForWorker();
-  std::fclose(replay_), replay_ = nullptr;
+  replay_.reset();  // (all of it written, then closed)
   if (sim_ && played_)  // (its moments kept, for when it is opened)
     if (const auto data = hostfs::ReadFile(currentReplay)) KeepPlayedMoments(*data);
 }
 
 void GameSession::KeepPlayedMoments(const std::string& replay) {
   if (!played_ || play_ || userDir.empty()) return;
-  WaitForWorker();  // (its beat seen to its end: the file has it already, Record)
+  WaitForWorker();  // (its beat seen to its end: the file's caller flushed or closed it, FlushReplay, CloseReplayFile)
   std::string why;
   const auto header = ReadReplayHeader(replay, &why);
   if (!header || ReplayBeats(replay, header->streamOffset) != played_->beats) return;  // (not this game's, or not all of it)
@@ -1815,16 +1846,20 @@ void GameSession::KeepMenuMap(const std::string& map) {
     return v && *v && std::string(v) != "0";
   }();
   const LookSettings looks = Looks();
-  const WindowPicture::OpenedWith game{looks.textureDetail, looks.season == 1 ? 1 : 0, looks.rayTracing && wp.picture.RayTracingSupported()};
+  const WindowPicture::OpenedWith game{looks.textureDetail, looks.season == 1 ? 1 : 0, looks.rayTracing && wp.picture.RayTracingSupported(),
+                                       looks.clearWater};
   std::string why;
   if (reopen) why = "MOHO64UI_FLIGHT_REOPEN";
   else if (!wp.picture.world()) why = "no world shown";
   else if (wp.pending == Kind::Game) why = "a game's map opening behind already";
-  else if (wp.vulkan != looks.vulkan || wp.samples != looks.SceneSamples()) why = "the Graphics API or the anti-aliasing changed: the picture is made anew";
+  else if (wp.vulkan != looks.vulkan || wp.samples != looks.SceneSamples() || wp.denseShields != looks.denseShields ||
+           wp.lightPrototype != looks.lightPrototype)
+    why = "the Graphics API, the anti-aliasing, the shields' pattern or the lighting prototype changed: the picture is made anew";
   else if (!(wp.shownWith == game)) {
-    char b[160];
-    std::snprintf(b, sizeof b, "opened with texture detail %d, season %d, ray tracing %d; the game's %d, %d, %d", wp.shownWith.textureDetail,
-                  wp.shownWith.season, wp.shownWith.rays ? 1 : 0, game.textureDetail, game.season, game.rays ? 1 : 0);
+    char b[200];
+    std::snprintf(b, sizeof b, "opened with texture detail %d, season %d, ray tracing %d, clear water %d; the game's %d, %d, %d, %d",
+                  wp.shownWith.textureDetail, wp.shownWith.season, wp.shownWith.rays ? 1 : 0, wp.shownWith.clearWater ? 1 : 0,
+                  game.textureDetail, game.season, game.rays ? 1 : 0, game.clearWater ? 1 : 0);
     why = b;
   }
   if (!why.empty()) {
@@ -1838,10 +1873,67 @@ void GameSession::KeepMenuMap(const std::string& map) {
   handoverWhy_.clear();
   keepMap_ = keepMenuMap_ = true;
   Logf(LogLevel::Info, "moho64ui: the game's map is the menu's flight's: its world is taken over at the load's end (no map opened again)");
+  menuWarm_ = MenuWarm::Due;  // (ServeLoad)
+  menuWarmFrames_ = 0;
 #else
   (void)map;
 #endif
 }
+
+#ifdef MOHO64UI_WORLD_PICTURE
+// The world taken over is made ready for the game's looks behind the loading screen (the renderer's [takewarm],
+// WorldPicture::WarmShown): the flight runs without Weather Effects, so what the game's water draws with was made in its
+// first frame, one after the other (97 s of one frame on 2026-12-17, the first start after a change to the water). The
+// looks and the sky as OpenPicture gives them, the world not shown since the launch (PresentToWindow); LoadDone waits
+// for it. Begun by ServeLoad once the loading screen has been on the window for a moment: one of its frames can take
+// seconds (the new looks' textures read), and must not hold the picture before the loading screen. The camera is the whole map's from above, as ServeLoad's for a map opening behind, here without the
+// simulation's playable part, which is not there yet. MOHO64UI_FLIGHT_WARM=0: not made ready (the measure's other half).
+void GameSession::WarmMenuMap(WindowPicture& wp) {
+  static const bool off = [] {
+    const char* v = std::getenv("MOHO64UI_FLIGHT_WARM");
+    return v && std::string(v) == "0";
+  }();
+  menuWarm_ = MenuWarm::Begun;
+  menuWarmFrom_ = std::chrono::steady_clock::now();
+  render::World* w = wp.picture.world();
+  if (off || !w) return;
+  wp.picture.SetWorldShown(false);
+  const LookSettings looks = Looks();
+  PictureLooks(wp.picture, looks);
+  WorldLooks(*w, looks, true);
+  SkyAsOpened(*w, wp.shownSky);
+  SkyOnWorld(*w, skyNow_.edge, skyNow_.startHour, skyNow_.weather);
+  // (the picture's own day is the flight's evening until now: the game's, as DressGamePicture's; below 0 the map's own light)
+  const bool changing = skyNow_.startHour >= 0 && WeatherByItself(skyNow_.weather);
+  wp.picture.SetPlanetWeather(changing);
+  wp.picture.SetDayAndWeather(skyNow_.startHour, skyNow_.dayLengthSeconds, changing);
+  float mw = 0, mh = 0;
+  wp.picture.MapSize(&mw, &mh);
+  const float aspect = wp.drawnH > 0 ? static_cast<float>(wp.drawnW) / static_cast<float>(wp.drawnH) : 16.0f / 9.0f;
+  const int whole[4] = {0, 0, static_cast<int>(mw), static_cast<int>(mh)};
+  const auto ground = wp.picture.CineGround();
+  const WorldCamera start = StartWorldCamera(mw, mh, whole, aspect, ground ? ground(mw * 0.5f, mh * 0.5f) : 0.0f);
+  wp.picture.WarmShown(Picture::ToRender(start), skyNow_.startHour, changing);
+}
+
+// The load failed or was left: the world stays the menu's, with a picture's looks as the menus begin with; the flight's
+// own come with its battle started over on it (ServeMenuFlight, StartFlightOnPicture). RestartMap here ends the warming,
+// whose next frames would lay the game's hour on it again.
+void GameSession::LetGoOfMenuMap() {
+  if (!keepMenuMap_) return;
+  keepMap_ = keepMenuMap_ = false;
+  if (!windowPicture_ || windowPicture_->shows != WindowPicture::Kind::Menu) return;
+  WindowPicture& wp = *windowPicture_;
+  wp.picture.RestartMap();
+  StartAfresh(wp.picture, true);
+  if (render::World* w = wp.picture.world()) {
+    SkyAsOpened(*w, wp.shownSky);
+    SkyOnWorld(*w, "beyond", -1, "");
+  }
+  Backdrop::Dress(wp.picture);
+  wp.picture.SetDayAndWeather(Backdrop::kDuskHour, 0, false);  // (the evening as the picture's day, as the flight's)
+}
+#endif
 
 // The beat is reached (or the replay closes): the picture held goes (PresentToWindow: the world shown again, the
 // interface over it), and the interface is stepped and drawn as ever from then on.
@@ -2521,22 +2613,21 @@ std::string ReplayHeaderBytes(const SessionDescription& session, const Sim& sim)
 // The replay file of a game being played (LastGame), the original's format: so the game's
 // Replay dialog lists it and the original game could open it too.
 void GameSession::StartReplayFile(const SessionDescription& session, const Sim& sim) {
-  if (replay_) std::fclose(replay_), replay_ = nullptr;
+  replay_.reset();
   if (!session.createReplay && !session.replay) currentReplay.clear();  // (a campaign's operation: none, as the original)
   if (session.replay || !session.createReplay || userDir.empty() || profile_.empty()) return;
   std::error_code ec;
   const std::filesystem::path folder = PathOf(userDir) / "replays" / PathOf(profile_);
   std::filesystem::create_directories(folder, ec);
   const std::filesystem::path file = folder / "LastGame.SCFAReplay";
-  replay_ = OpenForWriting(file);
-  if (!replay_) {
+  std::FILE* const open = OpenForWriting(file);
+  if (!open) {
     Logf(LogLevel::Warning, "moho64ui: cannot write the replay %s", TextOf(file).c_str());
     return;
   }
   currentReplay = TextOf(file);
-  const std::string out = ReplayHeaderBytes(session, sim);
-  std::fwrite(out.data(), 1, out.size(), replay_);
-  std::fflush(replay_);
+  replay_ = std::make_unique<RecordFile>(open, currentReplay);
+  replay_->Write(ReplayHeaderBytes(session, sim));
   Logf(LogLevel::Info, "moho64ui: this game's replay is %s", currentReplay.c_str());
 }
 
@@ -2576,17 +2667,10 @@ void GameSession::WriteReplayFromStream(const SessionDescription& session, const
 void GameSession::Record(const std::string& bytes) {
   if (bytes.empty()) return;
   if (SavesOn()) orders_ += bytes;
-  if (replay_) {
-    std::fwrite(bytes.data(), 1, bytes.size(), replay_);
-    std::fflush(replay_);
-  }
-  if (recordReplay_) {
-    std::fwrite(bytes.data(), 1, bytes.size(), recordReplay_);
-    std::fflush(recordReplay_);
-  }
-  if (!stream_) return;
-  std::fwrite(bytes.data(), 1, bytes.size(), stream_);
-  std::fflush(stream_);  // (a game that ends badly keeps what it had)
+  // (each on its own thread, at once: a crash waits for them, and a busy drive does not hold this thread
+  // here: core/record_file.h)
+  for (RecordFile* f : {replay_.get(), recordReplay_.get(), stream_.get()})
+    if (f) f->Write(bytes);
 }
 
 // --- Saved games (game_session.h; docs/ui-saveload.md) ---
@@ -2799,7 +2883,7 @@ bool GameSession::LoadSaved() {
   LoadedGame game;
   SaveError error;
   {
-    ThreadsOverride threads(simThreads);  // (its pool is made as it is loaded)
+    ThreadsOverride threads(simThreads);  // (no effect on the game: its pool takes the count it was saved with)
     if (!LoadGame(PathOf(g.file), SaveKeyFile(userDir), vfs_, &game, &error)) {
       loadWhy_ = "the saved game did not load (" + error.text + ")";
       return false;
@@ -2990,13 +3074,12 @@ void GameSession::EndProof(const Sim* sim, bool replayGoesOn) {
 }
 
 void GameSession::FlushReplay() {
-  if (replay_) std::fflush(replay_);
+  // (first the beat that runs, or the load's beats, which record too: LoadAhead)
+  if (replay_ || proof_) WaitForWorker();
+  if (replay_) replay_->Flush();
   // (the proof's file: on this thread, the frames' one, with no beat running: beats start only from here, so no Beat
   // writes the file while it is flushed)
-  if (proof_ && !proof_->comparing && proof_->g) {
-    WaitForWorker();
-    proof_->g->Flush();
-  }
+  if (proof_ && !proof_->comparing && proof_->g) proof_->g->Flush();
 }
 
 GameSession::ReplayProof GameSession::ReplayProofNow() const {
@@ -3105,8 +3188,8 @@ void GameSession::End() {
   load_ = Load::None;  // (a launch still loading is dropped)
   loadSim_.reset();
   loadSession_.reset();
-  if (stream_) std::fclose(stream_), stream_ = nullptr;
-  if (recordReplay_) std::fclose(recordReplay_), recordReplay_ = nullptr;
+  stream_.reset();
+  recordReplay_.reset();
   if (fp_) fp_->End(fpBeats_), fp_.reset();
   CloseReplayFile();
   play_.reset();
@@ -3120,6 +3203,9 @@ void GameSession::End() {
     seekTo_ = 0;
     seekBack_ = false;
     back_ = BackClock{};
+#ifdef MOHO64UI_WORLD_PICTURE
+    if (!closing) LetGoOfMenuMap();  // (a program that closes in the load waits for none of the shaders asked for)
+#endif
     keepMap_ = keepMenuMap_ = false;
     EndRewind();
   }
@@ -3423,6 +3509,14 @@ std::string GameSession::LoadingMapFolder() const {
 void GameSession::ServeLoad() {
   if (net_) net_->exchange->Service();  // (a network game: the others keep hearing from this program while it loads)
   NoteLoadProgress();
+#ifdef MOHO64UI_WORLD_PICTURE
+  // (the menu's flight's world, taken over: made ready once the loading screen has been drawn and shown, WarmMenuMap;
+  // not for a load that has failed already)
+  if (keepMenuMap_ && menuWarm_ == MenuWarm::Due && !BeatRunning() && !loadOk_) menuWarm_ = MenuWarm::Begun;
+  if (keepMenuMap_ && menuWarm_ == MenuWarm::Due && windowPicture_ && ++menuWarmFrames_ >= 4 &&
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - loadBegan_).count() >= 0.25)
+    WarmMenuMap(*windowPicture_);
+#endif
   // (aheadInLoad: the loading thread waits for this one before its beats, HandOverLoad. The map opening behind is given
   // the session at that hand-over, at tick 0, while the thread is parked (no beat running: the renderer's rule 1, ui
   // REQUESTS 46), so that the map opens WHILE the beats run; its first beat after the swap takes beats 1..29's hits,
@@ -3459,11 +3553,12 @@ void GameSession::NoteLoadProgress() {
   if (load_ != Load::Running) return;
   const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadBegan_).count();
   const bool threadDone = !BeatRunning();
-  bool behind = false, ready = false;
+  bool behind = false, ready = false, warming = false;
 #ifdef MOHO64UI_WORLD_PICTURE
   behind = windowPicture_ && windowPicture_->pending == WindowPicture::Kind::Game;
   ready = behind && (windowPicture_->picture.MapReady() || windowPicture_->picture.MapFailed());
   if (ready && loadMapReadyAt_ < 0) loadMapReadyAt_ = now;
+  warming = keepMenuMap_ && windowPicture_ && (menuWarm_ == MenuWarm::Due || !windowPicture_->picture.ShownWarm());
 #endif
   if (now < loadNextNote_) return;
   loadNextNote_ += 10;
@@ -3473,7 +3568,7 @@ void GameSession::NoteLoadProgress() {
     std::snprintf(at, sizeof at, " (at %.2f s)", loadThreadDone_);
     thread += at;
   }
-  std::string map = !behind ? "none opening behind" : ready ? "ready" : loadHandedAt_ >= 0 ? "not ready (given the session)" : "not ready";
+  std::string map = warming ? "the menu's, made ready for the game's looks" : !behind ? "none opening behind" : ready ? "ready" : loadHandedAt_ >= 0 ? "not ready (given the session)" : "not ready";
   Logf(LogLevel::Info, "moho64ui: loading for %.0f s: the loading thread (rules, the simulation's start, the game's state) %s; the map behind: %s",
        now, thread.c_str(), map.c_str());
 }
@@ -3604,6 +3699,16 @@ bool GameSession::LoadDone() const {
   if (windowPicture_ && windowPicture_->pending == WindowPicture::Kind::Game && !windowPicture_->picture.MapReady() &&
       !windowPicture_->picture.MapFailed())
     return false;
+  // (or the menu's flight's world, taken over, is ready for the game's looks: WarmMenuMap. True too when there is
+  // nothing to do or it cannot be done. A load that failed waits too: RestartMap would stand still for the shaders the
+  // warming has asked for, the loading screen goes on being drawn. At most five minutes: it goes on only while frames
+  // are drawn and no photo is being made; what is left then is made in the hand-over, as before)
+  if (keepMenuMap_ && windowPicture_) {
+    if (menuWarm_ == MenuWarm::Due) return false;  // (ServeLoad begins it within a few frames)
+    if (!windowPicture_->picture.ShownWarm() &&
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - menuWarmFrom_).count() < 300)
+      return false;
+  }
 #endif
   return true;
 }
@@ -3625,7 +3730,9 @@ bool GameSession::FinishLoad(std::string* why) {
   const std::unique_ptr<SessionDescription> described = std::move(loadSession_);
   if (!loadOk_) {
     *why = loadWhy_;
-    if (keepMenuMap_) keepMap_ = keepMenuMap_ = false;  // (the menu's world stays the menu's: its flight begins again)
+#ifdef MOHO64UI_WORLD_PICTURE
+    LetGoOfMenuMap();  // (the menu's world stays the menu's: its flight begins again)
+#endif
     loadSim_.reset();
     play_.reset();
     playData_.clear();
@@ -3743,8 +3850,8 @@ void GameSession::OpenRecords(const SessionDescription& session, const Sim& sim)
   StartReplayFile(session, sim);
   WriteReplayFromStream(session, sim);
   if (!session.replay) OpenProofWrite(sim);  // (the replay proof beside it; a replay's compare is FinishLoad's)
-  if (stream_) std::fclose(stream_), stream_ = nullptr;
-  if (recordReplay_) std::fclose(recordReplay_), recordReplay_ = nullptr;
+  stream_.reset();
+  recordReplay_.reset();
   recordBase_.clear();
   if (!replayOut.empty()) {  // the game's record: see the header
     const int index = RecordIndex();
@@ -3761,14 +3868,13 @@ void GameSession::OpenRecords(const SessionDescription& session, const Sim& sim)
     ++recorded_;
     lastIndex_ = index;
     recordBase_ = base;
-    stream_ = std::fopen((base + ".stream").c_str(), "wb");
+    if (std::FILE* f = std::fopen((base + ".stream").c_str(), "wb")) stream_ = std::make_unique<RecordFile>(f, base + ".stream");
     if (!stream_) Logf(LogLevel::Warning, "moho64ui: cannot write %s.stream", base.c_str());
     else Logf(LogLevel::Info, "moho64ui: this game is recorded in %s.stream (seed %u)", base.c_str(), h.seed);
     if (noTable_) {  // (a campaign's operation: no lobby's table says how it was launched; a replay file's header does)
-      recordReplay_ = std::fopen((base + ".SCFAReplay").c_str(), "wb");
-      const std::string head = ReplayHeaderBytes(session, sim);
+      if (std::FILE* f = std::fopen((base + ".SCFAReplay").c_str(), "wb")) recordReplay_ = std::make_unique<RecordFile>(f, base + ".SCFAReplay");
       if (!recordReplay_) Logf(LogLevel::Warning, "moho64ui: cannot write %s.SCFAReplay", base.c_str());
-      else std::fwrite(head.data(), 1, head.size(), recordReplay_), std::fflush(recordReplay_);
+      else recordReplay_->Write(ReplayHeaderBytes(session, sim));
     }
     if (std::FILE* f = std::fopen((base + ".seed").c_str(), "wb")) {
       std::fprintf(f, "seed %u\nmap %s\narmies %zu\nfocus army %d\n", h.seed, h.map.c_str(), h.armies.size(), session.focusArmy + 1);
@@ -4016,10 +4122,15 @@ bool GameSession::EnsureWindowPicture(bool remake) {
   if (!window || windowPictureFailed_) return false;
   const bool vulkan = Looks().vulkan;
   const int samples = Looks().SceneSamples();
+  const bool denseShields = Looks().denseShields;
+  const int lightPrototype = Looks().lightPrototype;
   if (windowPicture_) {
     const WindowPicture& now = *windowPicture_;
-    if (!remake || (now.vulkan == vulkan && now.samples == samples) || now.shows == WindowPicture::Kind::Game) return true;
-    Logf(LogLevel::Info, "moho64ui: the window's picture is made anew (the Graphics API or the anti-aliasing has changed)");
+    if (!remake ||
+        (now.vulkan == vulkan && now.samples == samples && now.denseShields == denseShields && now.lightPrototype == lightPrototype) ||
+        now.shows == WindowPicture::Kind::Game)
+      return true;
+    Logf(LogLevel::Info, "moho64ui: the window's picture is made anew (the Graphics API, the anti-aliasing, the shields' pattern or the lighting prototype has changed)");
     windowPicture_.reset();
     if (card_) card_->fresh = !card_->pixels.empty();  // (the new picture has none of it)
   }
@@ -4030,6 +4141,11 @@ bool GameSession::EnsureWindowPicture(bool remake) {
   }
   auto made = std::make_unique<WindowPicture>();
   made->vulkan = vulkan, made->samples = samples;
+  // (no picture lives now: the shields' pipelines of the one made here are the first to read it)
+  render::denseBranchShields = made->denseShields = denseShields;
+  made->lightPrototype = lightPrototype;  // (her shaders, sky and air; and her Seton's study, read when SETONS_R opens)
+  render::SetLightPrototype(static_cast<render::LightPrototype>(std::min(2, std::max(0, lightPrototype))));
+  if (lightPrototype != 0) made->picture.SetLightPrototype(lightPrototype);  // (off: -1 left, the worlds' sky and air as ever)
   made->picture.SetVulkan(vulkan);                                  // (the player's Graphics API)
   if (!shaderCache.empty()) made->picture.SetShaderCache(shaderCache);  // (checks: --shader-cache)
   if (cardImitationMB > 0) made->picture.SetCardImitation(true, cardImitationMB);  // (checks: MOHO64UI_CARD_IMITATION)
@@ -4097,6 +4213,7 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     p.HoldLooks(true);
     StartBundles(p);
     if (map == MenuFlight::kMap) FlightLooks(p, &before);
+    else before = PlayersWater();
     p.SetSeason(static_cast<render::Season>(MenuSeason(map)));
     p.SetTextureDetail(Looks().textureDetail);
     wp.menuBehindGame = true;
@@ -4105,9 +4222,13 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     // Texture Detail as the background's own picture had it: Backdrop::Run)
     StartAfresh(p, true);
     if (map == MenuFlight::kMap) FlightLooks(p, &before);  // (the flight's: held for it)
+    else before = PlayersWater();
     p.SetSeason(static_cast<render::Season>(MenuSeason(map)));
     p.SetTextureDetail(Looks().textureDetail);
   }
+  // (the Legacy Campaign Look: the renderer takes it for the world as the map is begun, world_picture.cpp; set before
+  // every map, on this thread: a campaign map in the look the player chose, from the next map; others never read it)
+  if (render::legacyCampaignLook != Looks().legacyCampaign) render::legacyCampaignLook = Looks().legacyCampaign;
   const bool begun = p.BeginMap(map, before);
   // (the game's hour and weather for the warm frames: the sky, clouds and light shafts made for them while it opens,
   // not in the game's first frame; SetDayAndWeather follows after the swap as before: DressGamePicture)
@@ -4130,7 +4251,7 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     // Texture Detail, the flight's the player's Season (MenuSeason) and its ray tracing, the dusk background's the summer)
     const LookSettings looks = Looks();
     const bool rays = (game || map == MenuFlight::kMap) && looks.rayTracing && p.RayTracingSupported();
-    wp.pendingWith = WindowPicture::OpenedWith{looks.textureDetail, game ? (looks.season == 1 ? 1 : 0) : MenuSeason(map), rays};
+    wp.pendingWith = WindowPicture::OpenedWith{looks.textureDetail, game ? (looks.season == 1 ? 1 : 0) : MenuSeason(map), rays, looks.clearWater};
   }
   Logf(LogLevel::Info, "moho64ui: the window's picture opens %s behind (%s)", map.c_str(), game ? "the game's map" : "the menus' background");
 #else
@@ -4393,8 +4514,9 @@ uint32_t GameSession::KeptKey() const {
   const LookSettings looks = Looks();
   const int parts[] = {looks.atmosphere, looks.softShadows, looks.groundDetail, looks.originalLook, looks.textureDetail, looks.richGround,
                        looks.fidelity, looks.shadows, looks.bloom, looks.photoLook, static_cast<int>(looks.upscale * 100), looks.SceneSamples(),
-                       looks.season};
+                       looks.season, looks.clearWater, looks.shipWaves};
   add(parts, sizeof parts);
+  if (looks.lightPrototype != 0) add(&looks.lightPrototype, sizeof looks.lightPrototype);  // (Off: the key as before it)
   return h;
 }
 
@@ -4694,6 +4816,7 @@ void GameSession::PresentToWindow(const SoftwareTarget& target, const IntRect& c
     } else {
       stillShown_ = false;
     }
+    if (keepMenuMap_) world = false;  // (a game is taking it over: drawn unseen until then, WarmMenuMap)
     if (wp.shows != Kind::None) wp.picture.SetWorldShown(world);
     wp.heldWorld = false;
     wp.picture.DrawToWindow(camera, w, h, tick);
@@ -5155,6 +5278,12 @@ void GameSession::PushDeviceState(lua_State* L) {
   render::WorldPicture* shown = picture_ ? &picture_->picture : windowPicture_ ? &windowPicture_->picture : nullptr;
   boolean("lost", (windowPicture_ && windowPicture_->picture.DeviceLost()) || (picture_ && picture_->picture.DeviceLost()) ||
                       (menuBackdrop && menuBackdrop->DeviceLost()));
+  // (the Legacy Campaign Look's switch as it is now, read by the next map begun; and what the window's picture is opening
+  // behind the world it shows: "game", "menu" or "": for the test that a recovered world keeps its own look)
+  boolean("legacyCampaignNow", render::legacyCampaignLook);
+  str("windowPending", !windowPicture_ ? std::string()
+                       : windowPicture_->pending == WindowPicture::Kind::Game ? std::string("game")
+                       : windowPicture_->pending == WindowPicture::Kind::Menu ? std::string("menu") : std::string());
   lua_pushstring(L, "pictures");  // (which pictures the program has now)
   lua_newtable(L);
   boolean("window", windowPicture_ != nullptr);
@@ -5206,6 +5335,8 @@ void GameSession::PushDeviceState(lua_State* L) {
     lua_pushstring(L, "world");
     lua_newtable(L);
     boolean("originalLook", w->look == render::Look::Original);
+    boolean("legacyCampaign", w->legacyCampaign);  // (the Legacy Campaign Look as this world was opened with it; a recovery keeps it)
+    boolean("legacyMap", w->legacyMap);  // (and whether it applied: a campaign map in its own look)
     boolean("tracers", w->ribbons.tracers);
     boolean("contrailVapour", w->ribbons.contrailVapour);
     boolean("outsideShadows", w->surroundTreeShadows);
@@ -5222,6 +5353,10 @@ void GameSession::PushDeviceState(lua_State* L) {
     boolean("waterFxMirror", w->waterFxMirror);
     boolean("wreckPoses", w->wreckPoses);
     boolean("strongWaterMirror", w->water.strongMirror);
+    boolean("clearWater", w->water.clearWater != 0);
+    boolean("shipMotion", w->shipMotion);
+    boolean("clearStreams", w->streams.clear != 0);
+    boolean("shipWaves", w->water.ripples.shipWaves);
     boolean("photoLook", w->photoLook.on);
     num("shadowSize", w->shadowSize);
     num("meshDetail", w->meshes.detail);
@@ -5358,12 +5493,7 @@ void GameSession::OpenPicture() {
           PictureLooks(wp.picture, looks);
           if (render::World* w = wp.picture.world()) {
             WorldLooks(*w, looks, true);
-            const WindowPicture::OpenSky& s = wp.shownSky;
-            if (s.taken) {
-              w->timeOfDay = s.timeOfDay, w->cloudCover = s.cloudCover, w->rain = s.rain, w->snow = s.snow, w->fog = s.fog;
-              w->wet = s.wet, w->snowLying = s.snowLying, w->climate = s.climate;
-              w->cinematicHaze = s.cinematicHaze;  // (a replay's cinematic camera: the renderer's own again)
-            }
+            SkyAsOpened(*w, wp.shownSky);
           }
           wp.picture.CameraCut();
         }
@@ -5372,6 +5502,12 @@ void GameSession::OpenPicture() {
         picture_ = std::move(pic);
         Logf(LogLevel::Info, "moho64ui: session: the world's picture is shown, %.3f s (the map shown started over: RestartMap%s)",
              secs(t3, std::chrono::steady_clock::now()), fromMenu ? ", the main menu's flight's world taken over" : "");
+        if (fromMenu) {
+          const render::WorldPicture::WarmNumbers n = wp.picture.LastWarmNumbers();
+          if (n.frames > 0)
+            Logf(LogLevel::Info, "moho64ui: session: that world made ready for the game's looks while it loaded: %.2f s, %d frames, the longest %.0f ms",
+               n.seconds, n.frames, n.longestMs);
+        }
         return;
       }
       Logf(LogLevel::Warning, "moho64ui: session: the map shown could not be started over (RestartMap): it is opened again");
@@ -5417,6 +5553,16 @@ void GameSession::OpenPicture() {
     if (releaseWorlds) releaseWorlds();
     render::gSceneSamples = Looks().SceneSamples();
   }
+  if (render::denseBranchShields != Looks().denseShields) {  // (Dense Branch Shields: as the samples, taken when a picture is made)
+    if (releaseWorlds) releaseWorlds();
+    render::denseBranchShields = Looks().denseShields;
+  }
+  if (static_cast<int>(render::lightPrototype) != Looks().lightPrototype) {  // (the Lighting Prototype, likewise)
+    if (releaseWorlds) releaseWorlds();
+    render::SetLightPrototype(static_cast<render::LightPrototype>(std::min(2, std::max(0, Looks().lightPrototype))));
+  }
+  if (Looks().lightPrototype != 0) pic->picture.SetLightPrototype(Looks().lightPrototype);
+  if (render::legacyCampaignLook != Looks().legacyCampaign) render::legacyCampaignLook = Looks().legacyCampaign;  // (taken at Open: per map)
   pic->picture.SetVulkan(Looks().vulkan);  // (the player's Graphics API)
   if (!shaderCache.empty()) pic->picture.SetShaderCache(shaderCache);  // (checks: --shader-cache)
   if (cardImitationMB > 0) pic->picture.SetCardImitation(true, cardImitationMB);  // (checks: MOHO64UI_CARD_IMITATION)

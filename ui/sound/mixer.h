@@ -38,6 +38,7 @@ class WaveData {
   virtual ~WaveData() = default;
   int channels = 1, rate = 32000;
   int64_t frames = 0;
+  std::string name;  // its bank and number there ("Music#3"), once a cue has played it (SoundSystem::Where)
   // `count` frames from `frame` on into `out`; past the end, silence.
   virtual void Read(int64_t frame, int count, int16_t* out) = 0;
   // Whether it may be read now without waiting for the disk (a MappedWave: its first part touched).
@@ -106,10 +107,10 @@ class Mixer {
   void FadeOutSound(int sound, float ms);  // every voice of a sound (its first voice's number, as CountOf gives it)
   void StopAll();
   bool Alive(int voice);
-  // [soundwave] (this fork) A voice that has not begun to sound begins `seconds` into its wave (a loaded game's music
-  // goes on where it was saved). Where a voice is in its wave, and how long that wave is (false: no such voice).
-  void Seek(int voice, float seconds);
-  bool Where(int voice, float* seconds, float* length);
+  // The wave a voice plays and how far in it is (seconds of the wave); false for one that is no more or is being stopped.
+  bool Where(int voice, std::string* wave, double* seconds);
+  // A voice not started yet begins that far into its wave (past its end: round again), without its delay.
+  void SetWhere(int voice, double seconds);
   // Whether a voice's wave may be read now (WaveData::Ready); true for a voice that is no more.
   bool Ready(int voice);
   // A voice's place among the listener's ears: a factor for the left and one for the right, on

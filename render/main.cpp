@@ -68,6 +68,8 @@
 //           made-up picture on the black of no world (_backdrop.png), and over the first map at half strength (_backdrop_over.png).
 //           --load-game-looks <bundles>: [ui 39] <map> with these lighting bundles (--settings' form), the others with
 //           --settings'; given after each swap, or with --load-hold before each BeginMap (WorldPicture::HoldLooks)
+//           --load-takeover <bundles>: [takewarm] --map alone, then its world taken over by a game with these looks
+//           (WarmShown, RestartMap: <name>_takeover.png); --load-takeover-cold: without WarmShown
 //           --load-session <game config>: [session] <map> is that game's, opened behind while the game loads (LiveSim),
 //           shown once both are ready, then run at 10 beats a second; --load-session-prepare: WorldPicture::PrepareSession
 //           first (the session's models made behind). Needs --init (as --session).
@@ -212,6 +214,7 @@
 //           original's); --pause-marks-own: over the focus army's own units only (World::pauseMarksOnAllies off)
 // --allies <army>,<army>,...  (checks) the armies allied with --focus's (from 1; World::alliedArmies, which the interface
 //           sets from the game): their life bars and pause marks show as the focus army's own
+// --shot-light-same  [shotlight] every shot's light the same, to all sides, by its ramp's colour alone, as before
 // --shot-light-brightest  [shothue] a shot's light as its colour ramp says, as before (the Cybran lasers lit the ground white)
 // --bob-threads <n>  [bobahead] 1: the ships' ride on the waves worked out one after another when asked for, as before
 //           12-15; 0 (the default since, [thrdefault]): on the pool, ahead (Ocean::BobsAhead)
@@ -676,7 +679,15 @@
 //           through each pixel into the ray tracing scene, the sun's shadow by another, in place of the picture
 // --cinematic   [cinematic] Astra's Takumi lighting as an option beside Modern (cinematic.h; with --sky-tables and her air);
 //               off unless given
-// --dense-branch-shields  [densebranch] Astra's Cybran shield pattern, shown where hit; off unless given
+// --no-dense-branch-shields  [densebranch] the Cybran shields' earlier pattern in place of Astra's "Dense branches" (on by
+//           default; --dense-branch-shields, the old switch, is taken and changes nothing)
+// --setons-run77  [setons77] Astra's SETONS_R LIGHT: her planet light, sky fill, haze, sun shafts and her materials' light set;
+//               for that map; off unless given. (Her SETONS_R map look, [setonsdefault], is that map's own: run 77's relief limit,
+//               white water and outlet rocks, her ground, water, plants, streams and heights.)
+// --legacy-campaign  [legacycampaign] the original campaign maps (SCCA_*, X1CA_*) in their own look: no remaster's surround,
+//           overlay or ground entry for them (cinematic.h legacyCampaignLook; the interface's "Legacy Campaign Look")
+// --setons-ours  [setonsdefault] our own SETONS_R map look in place of hers (for comparisons; the game has hers only)
+// --setons-run77-our-light  (her map under our light: SETONS_R's own look since 12-16; still taken, does nothing)
 // --sky-tables  the sky from tables of the atmosphere (sky.h, World::skyTables; modern look, a time of day): light
 //           scattered many times over and the planet's shadow
 // --contact-shadows  contact shadows (World::contactShadows; modern look): small shadows the sun's maps cannot hold
@@ -818,6 +829,7 @@
 // --fall-pace world  [fallpace] rain and snow at one speed in the world at every zoom and the flakes' sway by the zoom,
 //           as before (World::fallSteadyPace off; by default as fast on the screen at every zoom, each box of the ladder
 //           at its own speed, the sway by the flake's own box)
+// --shore-jitter  [shoreline] with FSR 3 the water not told of the picture's jitter, as before (the foam's edge hops)
 // --fsr3-plain  [fsrthin] FSR 3 as AMD's upscaler came (World::fsr3Steady off; by default still edges and slivers of
 //           units and structures keep their gathered picture: no flicker of a thin lit strip under the jitter)
 // --fall-trails  [falltrail] with FSR 3 what falls marked in the reactive mask alone, as before (World::fallNoLocks off; by
@@ -1121,6 +1133,7 @@ struct Options {
   bool timings = false;                 // --timings
   bool marks = false;                   // --marks: how full each fixed room got, printed at the end (marks.h)
   int timingsFrom = 2;                  // --timings-from
+  int switchLooks = 0, switchTimes = 0;  // [lookswap] --switch-looks <frames>[,times]: clear water and clear streams switched every so many frames, to check a switch in a game
   std::string timingsCsv;               // [rbench] --timings-csv
   std::string logSinkTest;              // [logsink] --log-sink-test
   int fightScan = 0;                    // [rbench] --fight-scan
@@ -1165,7 +1178,10 @@ struct Options {
   int halfOcclusion = -1;               // --ao-half 1, --no-ao-half 0 [step2b] (-1: World's own)
   bool skyTables = false;               // --sky-tables
   bool cinematic = false;               // --cinematic [cinematic]
-  bool denseBranchShields = false;      // --dense-branch-shields [densebranch]
+  bool denseBranchShields = true;       // --no-dense-branch-shields [densebranch]
+  bool setonsRun77 = false;             // --setons-run77 [setons77] (her SETONS_R light; her map is SETONS_R's own)
+  bool setonsOurs = false;              // --setons-ours [setonsdefault]
+  bool legacyCampaign = false;          // --legacy-campaign [legacycampaign]
   bool rayView = false;                 // --ray-view
   bool bounce = false;                  // --bounce
   bool rayReflections = false;          // --ray-reflections
@@ -1201,6 +1217,7 @@ struct Options {
   bool lightsAhead = true;              // --lights-ahead, --no-lights-ahead [beside] ([thrdefault])
   int speedTests = 0;                   // --speed-test [speedtest]
   bool effectsFar = false;              // --effects-far [fxfar]
+  bool shotLightSame = false;           // --shot-light-same [shotlight]
   bool shotLightWhite = false;          // --shot-light-brightest [shothue]
   std::string shellLog;                 // --shell-log (shell curve)
   float farStep = -1;                   // --far-step (far step; -1: the frames' own)
@@ -1215,6 +1232,8 @@ struct Options {
   float surfRough = -1, surfStrength = -1, surfSpray = -1, surfBreak = -1;  // --surf-rough, --surf-strength, --surf-spray, --surf-break
   bool oceanWaves = false;                                     // [ocean] --ocean
   bool oceanLift = false;                                      // [lift] --ocean-lift
+  bool shipMotion = true;                                      // [shipmotion] --no-ship-motion
+  bool shipWaves = true;                                       // [shipwaves] --no-ship-waves
   float oceanHeight = 1, oceanGlint = 0.8f, oceanFoam = 1, oceanGlow = 1, oceanTilt = 1.5f;  // --ocean-height, -glint, -foam, -glow, -tilt
   float oceanSparkle = 0;  // [sparkle] --ocean-sparkle (off by default; 0.3 the option's on)
   float unitDetail = 1;    // [detail] --unit-detail
@@ -1230,6 +1249,7 @@ struct Options {
   bool seaMirrorStrong = true;                                 // [seamirror] --sea-mirror-plain: false
   bool soakOld = false;                                        // [soakfix] --soak-old
   bool mirrorFine = true;                                      // [mirrorfine] --no-mirror-fine
+  int clearWater = -1;                                         // [clearwater] --clear-water <bits> (clear_water.h: 15 all; 0 the old water; -1 the water's own, 15)
   int mirrorGrain = -1;                                        // [mirrorgrain] --mirror-grain <bits> (-1: the water's own, 9); --rain-tilt-fade 1, --mirror-fresnel-calm 2, --mirror-true-slopes 4, --mirror-fresnel-footprint 8 add to none
   float mirrorFoot[6] = {-1, 0, 0, 0, 0, 0};                   // [mirrorgrain] --mirror-fresnel-footprint a,b,length,view,low,lower (-1: the water's own)
   std::string surfTest;                 // --surf-test
@@ -1293,6 +1313,7 @@ struct Options {
   bool streamWater = false;             // [stream] --stream-water
   float streamTune[3] = {-1, -1, -1};   // [stream] --stream-water-tune (below 0: the default)
   int streamView = 0;                   // [stream] --stream-water-view
+  int clearStream = -1;                 // [clearstream] --clear-stream <bits> (clear_stream.h: 15 all, 0 off; -1 the streams' own)
   std::vector<std::string> tracksTest;  // --tracks-test
   bool energyShields = false;           // --energy-shields
   float energyShieldHealth = -1;        // --energy-shield-health
@@ -1304,6 +1325,7 @@ struct Options {
   float buildingGlow = -1;              // --building-glow ([buildingglow]; -1: its own, -2: old)
   float statusLights = -1;              // --status-lights ([statuslights]; -1: its own; old: 1)
   float hoverExhaust = -1;              // --hover-exhaust ([hoverglow]; -1: its own; old: 1)
+  float scathisStealth = -1;            // --scathis-stealth <share> ([scathisstealth]; -1: its own; 1: as before)
   float dustNight = -1;                 // --dust-night ([dustnight]; -1: its own; old: 1)
   float volumeNight = -1;               // --volume-night ([volnight]; -1: its own; old: 1)
   float volumeGlow = -1;                // --volume-glow ([volnight]; -1: its own)
@@ -1420,6 +1442,8 @@ struct Options {
   int loadBackdrop = -1;                // [backdrop] --load-backdrop
   std::string loadGameLooks;            // [ui 39] --load-game-looks
   bool loadHold = false;                // [ui 39] --load-hold
+  std::string loadTakeover;             // [takewarm] --load-takeover
+  bool loadTakeoverCold = false;        // [takewarm] --load-takeover-cold
   std::string loadSession;              // [session] --load-session
   bool loadSessionPrepare = false;      // [session] --load-session-prepare
   bool loadDayAfter = false;            // [session] --load-day-after
@@ -1436,6 +1460,7 @@ struct Options {
   bool fallSceneSize = false;           // --fall-size scene [fallsize]
   bool fallWorldPace = false;           // --fall-pace world [fallpace]
   bool fallTrails = false;              // --fall-trails [falltrail]
+  bool shoreJitter = false;             // --shore-jitter [shoreline]
   bool fsr3Plain = false;               // --fsr3-plain [fsrthin]
   int shadowSize = 2048;                // --shadow-size
   int textureDetail = 0;                // --texture-detail
@@ -1500,6 +1525,7 @@ struct Options {
   std::string find;                     // --find
   bool show = false;                    // --show
   bool bars = false;                    // --bars
+  int selectAll = -1, selectAllEnd = 1 << 30;  // --select-all
   float shotLight = 1;                  // --shot-light
   int shots = 0;                        // --shots
   float levelBand = -1;                 // --level-band (-1: the renderer's)
@@ -1652,7 +1678,12 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--ao-half") o->halfOcclusion = 1;  // [step2b]
     else if (a == "--no-ao-half") o->halfOcclusion = 0;
     else if (a == "--sky-tables") o->skyTables = true;
-    else if (a == "--dense-branch-shields") o->denseBranchShields = true;  // [densebranch]
+    else if (a == "--dense-branch-shields") o->denseBranchShields = true;  // [densebranch] (the default)
+    else if (a == "--no-dense-branch-shields") o->denseBranchShields = false;
+    else if (a == "--setons-run77") o->setonsRun77 = true;  // [setons77]
+    else if (a == "--setons-run77-our-light") {}  // [setonsastra] (her map under our light: SETONS_R's own look since 12-16)
+    else if (a == "--setons-ours") o->setonsOurs = true;  // [setonsdefault]
+    else if (a == "--legacy-campaign") o->legacyCampaign = true;  // [legacycampaign]
     else if (a == "--cinematic") o->cinematic = o->skyTables = true;  // [cinematic] (its sky from tables too: SKY116)
     else if (a == "--ray-view") o->rayView = true;
     else if (a == "--bounce") o->bounce = true;
@@ -1670,6 +1701,7 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--lod-by-scene") o->lodByScene = true;  // [uplod]
     else if (a == "--fsr1-no-bias") o->fsr1NoBias = true;  // [upmip]
     else if (a == "--fall-trails") o->fallTrails = true;   // [falltrail]
+    else if (a == "--shore-jitter") o->shoreJitter = true;  // [shoreline]
     else if (a == "--fsr3-plain") o->fsr3Plain = true;     // [fsrthin]
     else if (a == "--rain-splashes") o->rainSplashes = true;
     else if (a == "--lit-smoke") o->litSmoke = true;
@@ -1692,10 +1724,15 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--ride-unseen") o->rideUnseen = true;  // [rideseen]
     else if (a == "--effects-all") o->effectsAll = true;  // [fxstill]
     else if (a == "--effects-far") o->effectsFar = true;  // [fxfar]
+    else if (a == "--shot-light-same") o->shotLightSame = true;  // [shotlight]
     else if (a == "--shot-light-brightest") o->shotLightWhite = true;  // [shothue]
     else if (a == "--surf") o->surf = true;
     else if (a == "--ocean") o->oceanWaves = true;  // [ocean]
     else if (a == "--ocean-lift") o->oceanWaves = o->oceanLift = true;  // [lift]
+    else if (a == "--ship-motion") o->shipMotion = true;  // [shipmotion] (as it is by itself)
+    else if (a == "--no-ship-motion") o->shipMotion = false;  // [shipmotion]
+    else if (a == "--ship-waves") o->shipWaves = true;  // [shipwaves] (as it is by itself)
+    else if (a == "--no-ship-waves") o->shipWaves = false;  // [shipwaves]
     else if (a == "--stream-water") o->streamWater = true;  // [stream]
     else if (a == "--ground-cover") o->groundCover = true;
     else if (a == "--plants-far") o->plantsFar = true;      // [plantlod]
@@ -1791,6 +1828,7 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--window-cycle") o->windowCycle = true;
     else if (a == "--load-test-open") o->loadTestOpen = true;  // [bgload]
     else if (a == "--load-hold") o->loadHold = true;  // [ui 39]
+    else if (a == "--load-takeover-cold") o->loadTakeoverCold = true;  // [takewarm]
     else if (a == "--load-session-prepare") o->loadSessionPrepare = true;  // [session]
     else if (a == "--load-day-after") o->loadDayAfter = true;  // [session]
     else if (a == "--load-day") o->loadDay = true;  // [session]
@@ -1840,6 +1878,7 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--bones") o->listBones = true;
     else if (!(v = value())) return false;
     else if (a == "--hot-scorch") o->hotScorchOriginal = std::string(v) == "bright";  // [softscorch] soft | bright
+    else if (a == "--select-all") std::sscanf(v, "%d,%d", &o->selectAll, &o->selectAllEnd);  // every unit shown selected from this frame on, or up to a second one (its brackets)
     else if (a == "--look") {
       if (!strcmp(v, "original")) o->look = Look::Original;
       else if (!strcmp(v, "modern")) o->look = Look::Modern;
@@ -2019,6 +2058,7 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--volume-glow") o->volumeGlow = std::max(0.0f, static_cast<float>(atof(v)));  // [volnight]
     else if (a == "--volume-night") o->volumeNight = std::string(v) == "old" ? 1.0f : std::max(0.0f, static_cast<float>(atof(v)));  // [volnight]
     else if (a == "--dust-night") o->dustNight = std::string(v) == "old" ? 1.0f : std::max(0.0f, static_cast<float>(atof(v)));  // [dustnight]
+    else if (a == "--scathis-stealth") o->scathisStealth = std::max(0.0f, static_cast<float>(atof(v)));  // [scathisstealth]
     else if (a == "--hover-exhaust") o->hoverExhaust = std::string(v) == "old" ? 1.0f : std::max(0.0f, static_cast<float>(atof(v)));  // [hoverglow]
     else if (a == "--lamp-colour") o->lampsTeamColour = std::string(v) != "faction";  // [lampcolour]
     else if (a == "--head-lamp-colour") o->headLampColour = std::string(v) == "faction" ? 1 : std::string(v) == "team" ? 2 : 0;  // [headcolour]
@@ -2104,6 +2144,7 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     }
     else if (a == "--load-backdrop") o->loadBackdrop = atoi(v);  // [backdrop]
     else if (a == "--load-game-looks") o->loadGameLooks = v;  // [ui 39]
+    else if (a == "--load-takeover") o->loadTakeover = v;  // [takewarm]
     else if (a == "--load-session") o->loadSession = v;  // [session]
     else if (a == "--staging-reserve") gfx::gStagingReserveMB = atoi(v);  // [vkpresent]
     else if (a == "--load-budget") o->loadBudget = static_cast<float>(atof(v));  // [bgload]
@@ -2265,6 +2306,9 @@ bool ParseOptions(int argc, char** argv, Options* o) {
     else if (a == "--inspect") o->inspect = v;
     else if (a == "--mist") o->mist = static_cast<float>(atof(v));
     else if (a == "--focus") o->focus = atoi(v);
+    else if (a == "--clear-water") o->clearWater = std::clamp(atoi(v), 0, 15);  // [clearwater]
+    else if (a == "--switch-looks") sscanf(v, "%d,%d", &o->switchLooks, &o->switchTimes);  // [lookswap] (<frames>[,times])
+    else if (a == "--clear-stream") o->clearStream = std::clamp(atoi(v), 0, 15);  // [clearstream]
     else if (a == "--mirror-grain") o->mirrorGrain = atoi(v);  // [mirrorgrain]
     else if (a == "--allies") {  // [pausemark2] (checks)
       for (const char* s = v; *s;) {
@@ -2563,7 +2607,10 @@ int main(int argc, char** argv) {
   }
   if (!opt.logSinkTest.empty() && !InstallLogSinkTest(opt.logSinkTest)) return 2;  // [logsink]
   if (opt.cinematic) cinematicLight = 3;  // [cinematic] (before any pipeline is made)
-  if (opt.denseBranchShields) denseBranchShields = true;  // [densebranch]
+  denseBranchShields = opt.denseBranchShields;  // [densebranch]
+  if (opt.setonsRun77) setonsAstraLight = true;  // [setons77] her SETONS_R light
+  if (opt.setonsOurs) setonsAstraMap = false;     // [setonsdefault] our SETONS_R map look, for comparisons
+  if (opt.legacyCampaign) legacyCampaignLook = true;  // [legacycampaign]
   if (opt.cardEstimate) {  // [vram] --card-estimate: WorldPicture::EstimateCardMemory for this run's own settings, printed; no window
     WorldPicture::CardMemoryChoice c;
     c.width = opt.width;
@@ -2718,10 +2765,13 @@ int main(int argc, char** argv) {
     t.backdrop = opt.loadBackdrop;
     t.gameLooks = opt.loadGameLooks;
     t.holdLooks = opt.loadHold;
+    t.takeover = opt.loadTakeover;  // [takewarm]
+    t.takeoverCold = opt.loadTakeoverCold;
     t.session = opt.loadSession;  // [session]
     t.prepareSession = opt.loadSessionPrepare;
     t.dayAfterSwap = opt.loadDayAfter;
     t.loadDay = opt.loadDay;
+    t.switchLooks = opt.switchLooks, t.switchTimes = opt.switchTimes;  // [lookswap]
     t.initFile = opt.init;
     t.modUids = opt.modUids;
     t.maps = opt.maps;
@@ -2882,6 +2932,9 @@ int main(int argc, char** argv) {
         picture.SetGroundDetail(s.find(",ground-detail,") != std::string::npos);
         picture.SetFrameGeneration(s.find(",frame-generation,") != std::string::npos);
       }
+      picture.SetShipMotion(opt.shipMotion);  // (--no-ship-motion, --no-ship-waves, --clear-stream 0)
+      picture.SetShipWaves(opt.shipWaves);
+      picture.SetClearStreams(opt.clearStream != 0);
       if (!picture.Open(&vfs, opt.map, &error)) {
         fprintf(stderr, "render: --picture: %s\n", error.c_str());
         return 1;
@@ -2948,6 +3001,7 @@ int main(int argc, char** argv) {
   // built to trace rays)
   gRayShaders = (opt.rayReflections || opt.rayLightShadows > 0) && device->RayTracing();
   World world(device.get(), &vfs);
+  world.legacyCampaign = legacyCampaignLook;  // [legacycampaign]
   world.terrain.ultraGround = opt.groundUltra;  // (the remastered ground's set: before the map opens)
   world.terrain.coverMaskGiven = opt.coverMask;  // [cover] (before the map opens)
   if (!opt.season.empty() && !SeasonNamed(opt.season, &world.season))  // [seasons] (before the map opens)
@@ -2984,6 +3038,7 @@ int main(int argc, char** argv) {
     world.surroundAhead = opt.surroundAhead;
     // [mirrorfine] [edgesea] (built into the water's pipelines, made as the map opens: Water::KeepVariants)
     world.water.mirrorFine = opt.mirrorFine;
+    if (opt.clearWater >= 0) world.water.clearWater = opt.clearWater;  // [clearwater]
     if (opt.mirrorGrain >= 0) world.water.mirrorGrain = opt.mirrorGrain;  // [mirrorgrain]
     if (opt.mirrorFoot[0] >= 0) std::copy(opt.mirrorFoot, opt.mirrorFoot + 6, world.water.mirrorFoot);
     if (opt.surroundEdgeBandWater >= 0) world.water.ownEdgeBand = opt.surroundEdgeBandWater > 0;
@@ -3041,6 +3096,8 @@ int main(int argc, char** argv) {
   world.surfRoughness = opt.surfRough;
   world.oceanWaves = opt.oceanWaves;  // [ocean]
   world.oceanLift = opt.oceanLift;    // [lift]
+  world.shipMotion = opt.shipMotion;  // [shipmotion]
+  world.water.ripples.shipWaves = opt.shipWaves;  // [shipwaves]
   world.rideUnseen = opt.rideUnseen;  // [rideseen]
   world.effects.skipStill = !opt.effectsAll;  // [fxstill]
   world.water.ocean.bobThreads = opt.bobThreads;  // [bobahead]
@@ -3072,6 +3129,7 @@ int main(int argc, char** argv) {
   world.water.strongMirror = opt.seaMirrorStrong;  // [seamirror]
   world.water.soakFixed = !opt.soakOld;           // [soakfix]
   world.water.mirrorFine = opt.mirrorFine;        // [mirrorfine]
+  if (opt.clearWater >= 0) world.water.clearWater = opt.clearWater;        // [clearwater]
   if (opt.mirrorGrain >= 0) world.water.mirrorGrain = opt.mirrorGrain;      // [mirrorgrain]
   if (opt.mirrorFoot[0] >= 0) std::copy(opt.mirrorFoot, opt.mirrorFoot + 6, world.water.mirrorFoot);
   world.water.ocean.tilt = opt.oceanTilt;
@@ -3191,6 +3249,7 @@ int main(int argc, char** argv) {
   if (opt.streamTune[1] >= 0) world.streams.murk = opt.streamTune[1];
   if (opt.streamTune[2] >= 0) world.streams.flow = opt.streamTune[2];
   world.streams.view = opt.streamView;
+  if (opt.clearStream >= 0) world.streams.clear = opt.clearStream;  // [clearstream]
   world.streams.joins = !opt.streamNoJoin;  // [streamjoin]
   world.plantsReact = opt.plantsReact;                                       // [plants]
   if (opt.plantsRegrow > 0) world.plantLife.regrow = opt.plantsRegrow;      // [plants]
@@ -3211,6 +3270,7 @@ int main(int argc, char** argv) {
   else if (opt.buildingGlow >= 0) world.hullBuildingGlow = opt.buildingGlow;
   if (opt.statusLights >= 0) world.particles.statusLights = opt.statusLights;  // [statuslights]
   if (opt.hoverExhaust >= 0) world.particles.hoverExhaust = opt.hoverExhaust;  // [hoverglow]
+  if (opt.scathisStealth >= 0) world.scathisVeil = opt.scathisStealth;  // [scathisstealth]
   if (opt.dustNight >= 0) world.particles.dustNight = opt.dustNight;  // [dustnight]
   if (opt.volumeNight >= 0) world.volumes.nightPower = opt.volumeNight;  // [volnight]
   if (opt.volumeGlow >= 0) world.volumes.glowUnit = opt.volumeGlow;  // [volnight]
@@ -3314,8 +3374,7 @@ int main(int argc, char** argv) {
   world.puddleSunSoft = opt.puddleSunSoft;      // [puddlesun]
   world.layerNormalsOwn = opt.layerNormalsOwn;  // [layernormals]
   if (opt.cinematic) {  // [cinematic] her air (DEPTH116), before the flags below may change it
-    world.air.dust = .00044f, world.air.thinsOver = 72.f, world.air.skyInAir = .83f, world.air.sunInAir = .9f;
-    world.air.sunForward = .68f, world.air.pointsInAir = 5.1f, world.air.lampsInAir = 51.f;
+    PutAstraAir(&world.air);
   }
   if (opt.airDust >= 0) world.air.dust = opt.airDust;
   if (opt.airSun >= 0) world.air.sunInAir = opt.airSun;
@@ -3337,6 +3396,7 @@ int main(int argc, char** argv) {
   world.ribbons.contrailVapour = opt.contrailVapour;  // [contrailvapour]
   world.ribbons.tracersEnergy = opt.tracersEnergy;  // [tracerkinds]
   world.effects.trailStart = opt.shellStart;  // [trailstart]
+  world.effects.shotKinds = !opt.shotLightSame;  // [shotlight]
   world.effects.shotHue = !opt.shotLightWhite;  // [shothue]
   world.terrain.richGround = opt.richGround;
   world.worldBeyond = opt.worldBeyond;
@@ -3351,6 +3411,7 @@ int main(int argc, char** argv) {
   world.fallSteadyPace = !opt.fallWorldPace;   // [fallpace]
   world.fallFadeHigh = opt.fallFadeHigh;       // [fallhigh]
   world.fallNoLocks = !opt.fallTrails;         // [falltrail]
+  world.motion.tellViews = !opt.shoreJitter;   // [shoreline]
   world.fsr3Steady = !opt.fsr3Plain;           // [fsrthin]
   world.shadowSize = opt.shadowSize;
   world.meshes.depthPrepass = opt.prepass;
@@ -5242,8 +5303,9 @@ int main(int argc, char** argv) {
       zoomPath.Apply(time, static_cast<float>(map.width), static_cast<float>(map.height),
                      static_cast<float>(device->Width()) / static_cast<float>(std::max(device->Height(), 1)), &camera);
     // the cinematic camera: moved on (an automatic run by a 60th of a second a frame, as its clock), and drawn with
-    // while it is on or easing back to the game's
-    cine.Update(photoLeft > 0 ? 0.0f : automatic ? 1 / 60.0f : dt, cineGround);
+    // while it is on or easing back to the game's. [cineahead] An automatic run holds it while the simulation loads
+    // and runs ahead to --tick (frames are not counted then), so a path starts with the counted frames, at that beat.
+    cine.Update(photoLeft > 0 || (automatic && liveBusy) ? 0.0f : automatic ? 1 / 60.0f : dt, cineGround);
     Camera drawn = cine.Shown(camera, cineGround);
     drawn.lodScale = opt.lodScale;  // [lodscale] --lod-scale
     if (cine.TakeCut()) world.cameraCut = true;
@@ -5262,6 +5324,11 @@ int main(int argc, char** argv) {
       setWeather(1);
     }
     if (opt.rainStops >= 0 && time >= opt.rainStops && world.rain + world.snow > 0) setWeather(0);  // [unit dirt] --rain-stops
+    if (opt.switchLooks > 0 && frameCount >= opt.switchLooks && frameCount % opt.switchLooks == 0 && (opt.switchTimes <= 0 || frameCount / opt.switchLooks <= opt.switchTimes)) {  // [lookswap]
+      world.water.clearWater = world.water.clearWater ? 0 : 15;
+      world.streams.clear = world.streams.clear ? 0 : 15;
+      printf("render: --switch-looks: frame %d: clear water and streams now %d\n", frameCount, world.water.clearWater);
+    }
     world.Begin(drawn, device->Width(), device->Height(), time, havePlay ? playTick * 0.1 : static_cast<double>(time));
     if (photoLeft == 0) {  // (photofix2: the window's scene, as a photo's frames measure what falls by it)
       windowSceneWidth = world.view.width;
@@ -5297,7 +5364,8 @@ int main(int argc, char** argv) {
     if (fxStand) {  // the effects test stand
       Vec3 right, up, back;
       camera.Axes(&right, &up, &back);
-      fxStand->Update(world, time, right, groundHeight);
+      // ([burstclock] on the world's clock, the one its particles, blasts and decals run on: a play's when one is shown)
+      fxStand->Update(world, havePlay ? playTick * 0.1 : static_cast<double>(time), right, groundHeight);
     }
     if (opt.energyTest > 0 && !havePlay && !fxStand) {  // [energy shields] --energy-test (energy_shields.h)
       static Frame test;
@@ -5567,6 +5635,9 @@ int main(int argc, char** argv) {
       static const float usual = world.water.fxMirrorStrength;
       world.water.fxMirrorStrength = frameCount % blinkPictures == 3 ? opt.fxMirrorBlinkStrength : usual;
     }
+    if (playing && opt.selectAll >= 0 && frameCount == opt.selectAllEnd) world.selected.clear();
+    if (playing && opt.selectAll >= 0 && frameCount >= opt.selectAll && frameCount < opt.selectAllEnd)
+      for (const FrameUnit& u : frame.units) world.selected.insert(u.id);
     if (playing) world.AddFrame(factory_flow::on ? factory_flow::Routed(frame, playTick) : frame, armyColors);  // ([factoryflow] its routed copy)
     if (dustTest)  // --movement-dust-test: its units on their loops
       world.AddFrame(dustTest->Update(havePlay ? playTick * 0.1 : static_cast<double>(time), [&](float x, float z) { return haveMap ? map.Height(x, z) : 0.0f; },
