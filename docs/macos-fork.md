@@ -8,11 +8,11 @@ meets no conflict. The four changes that make the program build and run on a Mac
 flag only where the target is x86-64; operator new and delete not replaced on Apple; and a character a face has
 not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file,
 the launcher, one line of the README, the lines that make a saved game work on a Mac (below), the lines that bring
-the screen back after a load (below), and the lines that keep a loaded game's view locked until its interface is
-shown (below). What this fork had mended on its own for a day — the pointer nobody reported (his issue 19), the
-music, the other cameras, the camera spots and the recall's reason after a load (his issue 20) — the author mended
-his way on 17 December 2026, and the fork took his at its sync of 18 December 2026; his next 103 commits, to
-`1ce7fb33`, came in at the sync of 19 December 2026.
+the screen back after a load (below), the lines that end the frame the minimap's drawing finds begun (below), and the
+lines that keep a loaded game's view locked until its interface is shown (below). What this fork had mended on its own
+for a day — the pointer nobody reported (his issue 19), the music, the other cameras, the camera spots and the recall's
+reason after a load (his issue 20) — the author mended his way on 17 December 2026, and the fork took his at its sync of
+18 December 2026; his next 103 commits, to `1ce7fb33`, came in at the sync of 19 December 2026.
 
 ## What ran on a Mac
 
@@ -365,6 +365,11 @@ with a control group and its minimap shown ran on from its 13th to its 53rd seco
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
+- **The picture under his texture streaming** was not looked at. It came in with the sync of 19 December 2026 (his
+  `2e30ea45`: on by default in a game — a unit's texture larger than 512 is made at a smaller size first, at its full size
+  once it is drawn large; `remaster_texture_streaming 0` turns it off) and here goes over MoltenVK. In that day's runs it
+  was on and went on: `load` and `edge` in the window ended with "29 small at the end, 0 full", and the loaded game with a
+  control group swapped 3 textures up. Whether a swap is seen on the screen is not known.
 - **A game to its end**: the checks saw one to its 40th second.
 - **A save made before a restart of the Mac** has not been loaded. The audit, the saved games' safety net
   (`MOHO64_SAVE_AUDIT`, `docs/save-load.md`), is built on Windows only, so the block has not been read through on a
