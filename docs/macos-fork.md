@@ -144,17 +144,20 @@ the first: that is how long Rosetta takes to start a program.
 
 **The screen after a load is the author's own since 19 December 2026**: `0d483ed1`, the idea of this fork's request to
 him (the parent's 25), made his way — `ui/data/lua/savedgame.lua`, "The game's screen", and the hook of `gamemain.lua`.
-His `ui/tests/saved_game.lua` checks it, and his `docs/ui-saveload.md` says what he keeps: what the fork's kept, and the
-panels under a hidden interface too, which the fork's did not. At the fork's sync of that day (`7d6764e3`) his came in
-and the fork's own files went: `ui/data/lua/savedscreen.lua` and `ui/tests/saved_screen.lua`. What follows is how this
-fork kept the screen for two days before, kept for the record, with what was read on a Mac.
+His `ui/tests/saved_game.lua` checks it, and his `docs/ui-saveload.md` says what he keeps. What the fifth sync loses of the
+fork's screen: the build mode; the chat window's being open; the scroll of the construction panel's second list
+(`secondaryChoices` of `construction.lua`); and a command mode of a kind his leaves out (a cheat's, a build template's, or
+any but an order's and a build's: the fork's kept any whose data a save can hold). What it gains: the panels under a hidden
+interface, which the fork's did not. At the fork's sync of that day (`7d6764e3`) his came in and the fork's own files went:
+`ui/data/lua/savedscreen.lua` and `ui/tests/saved_screen.lua`. What follows is how this fork kept the screen for two days
+before, kept for the record, with what was read on a Mac.
 
 The engine's saved game keeps the cameras, the control groups, the map split, the camera spots and positions, the reason
 a recall cannot be asked for and the music — the author's own since his `25b15876`, after his issue 20 — and until his
-`0d483ed1` left the rest of the screen (`docs/ui-saveload.md`: "Lost and not needed: the current selection, as in the
-original"). This fork kept the screen from 17 December 2026: `ui/data/lua/savedscreen.lua`, its own file, called by two
-lines added to the engine's `ui/data/lua/savedgame.lua`, each inside a `pcall`, so that neither a save nor a load could
-be broken by it.
+`0d483ed1` left the rest of the screen (`docs/ui-saveload.md` as it stood until then: "Lost and not needed: the current
+selection (as in the original)"). This fork kept the screen from 17 December 2026: `ui/data/lua/savedscreen.lua`, its
+own file, called by two lines added to the engine's `ui/data/lua/savedgame.lua`, each inside a `pcall`, so that neither
+a save nor a load could be broken by it.
 
 What comes back after a load: the units selected; the command mode with its data (a build order chosen, and the like) and
 the build mode; the construction panel's view (the build view, the attached units or the enhancements), its tab and its
@@ -200,10 +203,11 @@ each where its cause is:
   (`HoldViewsUnderCover`) locks the views at the load and lets them go once the world shows (the cover begins to fade;
   at the latest 5 seconds on), not into a film the game plays nor where the game's scripts locked them meanwhile. His
   test is `ui/tests/load_edge.lua`. Read on a Mac on the build of the fifth sync: without a window, `left` and the split
-  one: the camera moved 0.00 until the fade began at 1.52 s, and the views took input at 1.53 s; in the game's window
-  through the launcher: moved 0.00, the fade began at 1.50 s, the views took input at 1.65 s, which fails his line's
-  bound of 0.1 s (too tight for a window, where his readings are taken each 0.1 s) and nothing else. (For two days this
-  fork kept the views locked by a hook of `worldview.lua` until the interface was shown; gone since the fifth sync.)
+  one: the camera moved 0.00 until the fade began at 1.52 s, and the views took input at 1.53 s, the next frame; in the
+  game's window through the launcher: moved 0.00, the fade began at 1.50 s and the views took input at 1.65 s, nine frames
+  on, which fails his line's bound of 0.1 s and nothing else. Why a window takes nine frames there is not read: his test
+  stamps both moments on the first frame each is seen. (For two days this fork kept the views locked by a hook of
+  `worldview.lua` until the interface was shown; gone since the fifth sync.)
 
 (For some hours on 17 December the first mend of this fork did otherwise: the views stayed locked after the showing too,
 until the mouse moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both
@@ -355,10 +359,6 @@ with a control group and the minimap shown, saved and loaded over itself, went o
     moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/load_edge.lua \
              --game-lua ui/tests/load_edge.lua --frames 400000 --log edge-left.log -- /edgecase left
 
-An engine fact met on the way, of use to any check that presses a key in a window: `KeyIsDown` answers down only while
-the game's window is in front, and every key is let go when it leaves the front, without a line in the log;
-`moho64ui_WindowFocus(true)`, said by the check before the key, mends it.
-
 The same day, before the check was in the tree and before the minimap's mend, the screen was compared in the game's window
 by a script outside the repository, over a running game and from the main menu: none different. Not checked: several kinds
 of units selected with a factory among them (the check's game has a commander alone), so the build view's tabs (T1 to T4,
@@ -392,6 +392,10 @@ window: the loaded game's screen shown at 20.3 s of the game, the game on to its
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
+- **The screen after a load** is his (above): he keeps not the build mode and three parts more that the fork's kept, and
+  his test tries neither a save made with the interface hidden nor an open list of idle units, as his `docs/ui-saveload.md`
+  says itself (the test's army has no idle unit). This fork's check looked at both, its `hidden` case at the first and its
+  `save` and `load` at the second; it went with the fifth sync.
 - **The picture under his texture streaming** was not looked at. It came in with the sync of 19 December 2026 (his
   `2e30ea45`: on by default in a game — a unit's texture larger than 512 is made at a smaller size first, at its full size
   once it is drawn large; `remaster_texture_streaming 0` turns it off) and here goes over MoltenVK. In that day's runs it
