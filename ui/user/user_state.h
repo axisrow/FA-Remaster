@@ -808,6 +808,12 @@ struct LookSettings {
   // drew it until then, mostly the sky (false). With ray tracing on it changes nothing. Console
   // remaster_land_mirror 0|1.
   bool strongWaterMirror = true;
+  // Snow Bake (the renderer's WorldPicture::SetSnowBake, render 365afe3b [snowswitch], its request 99; Chris 2026-12-18,
+  // "Make sure for the list when I play there is something mentioning turning on and off snow bake"): the hollows' shade on
+  // lying snow baked once over the map (true, the default: 8 MB on a 1024 map, 32 MB at 2048, at most 128 MB; the ground
+  // about 0.5-0.6 ms less at 4K on snow) or worked out per pixel each frame (false, as before). The same picture. Live.
+  // Console remaster_snow_bake 0|1.
+  bool snowBake = true;
   // Vapour Contrails (the renderer's World::ribbons.contrailVapour, render 74a8c0c7 [contrailvapour]; Chris, 2026-11-20:
   // "Yes add the option for contrails"; an option by his rule that a new look keeps the earlier way): an aircraft's
   // contrail is drawn as vapour: pale, lit by the hour's sun or moon as a thin cloud is, lighting nothing (true, the
@@ -906,12 +912,13 @@ struct LookSettings {
   // the simulation keeps its army colours, so a replay is the same with it on or off.
   int colorVision = 0;
   // Menu Background (ours, the Interface tab; Chris approved 2026-11-08, docs/ui-menuflight.md): what plays behind the
-  // main menu, 0 Remastered Flight (the live battle over Seton's Clutch Remastered: app/menu_flight.h, the default),
+  // main menu, 0 Remastered Flight (the live battle over Seton's Clutch Remastered: app/menu_flight.h),
   // 1 Original Dusk (the menu's background as before: stock Seton's in the evening), 2 Still (one picture, the lightest),
-  // 3 Film (a looped video filmed ahead, its first frame shown at once: draw/film.h; Chris 2026-12-18).
+  // 3 Film (a looped video filmed ahead, its first frame shown at once: draw/film.h; Chris 2026-12-18; the default since
+  // his "For now go live" of 2026-12-18; without a film the flight plays: GameSession::FollowMenuMode).
   // Menu Battle Sound: the flight's battle heard from afar (true: Distant) or not (false, the default: music only, the
   // original's menu). Consoles remaster_menu_background flight|dusk|still|film, remaster_menu_sound off|distant.
-  int menuBackground = 0;
+  int menuBackground = 3;
   bool menuBattleSound = false;
   // The Sound tab's Sounds (docs/ui-options-layout.md): true, the remastered ones where there is one (sound/remastered.h);
   // false, the default until Chris has tuned them, the original's. Console remaster_sounds original|remastered.
