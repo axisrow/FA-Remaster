@@ -183,6 +183,7 @@ void PictureLooks(render::WorldPicture& p, const LookSettings& looks) {
   p.SetAlliesPauseMarks(looks.alliesPauseMarks);
   p.SetWreckPoses(looks.wreckPoses);
   p.SetStrongWaterMirror(looks.strongWaterMirror);
+  p.SetSnowBake(looks.snowBake);
   p.SetMinimapMeshes(looks.minimapLod != 0);
 }
 // The sky as the map was opened with (WindowPicture::OpenSky, kept at the menu's swap), back on a world the menu dressed.
@@ -752,6 +753,7 @@ struct GameSession::Picture : WorldSource {
     if (!lookApplied || looks.alliesPauseMarks != lookNow.alliesPauseMarks) picture.SetAlliesPauseMarks(looks.alliesPauseMarks);
     if (!lookApplied || looks.wreckPoses != lookNow.wreckPoses) picture.SetWreckPoses(looks.wreckPoses);
     if (!lookApplied || looks.strongWaterMirror != lookNow.strongWaterMirror) picture.SetStrongWaterMirror(looks.strongWaterMirror);
+    if (!lookApplied || looks.snowBake != lookNow.snowBake) picture.SetSnowBake(looks.snowBake);  // (render request 99)
     // (the minimap stamps the script's meshes while cam_DefaultMiniLOD is not 0: render 4a061d2)
     if (!lookApplied || (looks.minimapLod != 0) != (lookNow.minimapLod != 0)) picture.SetMinimapMeshes(looks.minimapLod != 0);
     // The cinematics' switches (UI_NisRenderIcons, ren_SelectBoxes, ren_Oblivion).
@@ -4393,7 +4395,7 @@ void GameSession::FollowMenuMode() {
   const int option = Looks().menuBackground;
   Mode want = option == 1 ? Mode::Dusk : option == 2 ? Mode::Still : option == 3 ? Mode::Film : Mode::Flight;
   std::string why;
-  if (want == Mode::Film && !FilmThere(&why)) want = Mode::Flight;  // (no film: the flight, as the default)
+  if (want == Mode::Film && !FilmThere(&why)) want = Mode::Flight;  // (no film: the flight)
   if (want == Mode::Flight && (!menuFlight || menuFlight->state() == MenuFlight::State::Failed)) {
     want = Mode::Dusk;
     why += std::string(why.empty() ? "" : "; ") + (menuFlight ? menuFlight->FailedWhy() : "no flight in this program");
@@ -5524,6 +5526,7 @@ void GameSession::PushDeviceState(lua_State* L) {
     boolean("waterFxMirror", w->waterFxMirror);
     boolean("wreckPoses", w->wreckPoses);
     boolean("strongWaterMirror", w->water.strongMirror);
+    boolean("snowBake", w->terrain.snowBake > 0);
     boolean("clearWater", w->water.clearWater != 0);
     boolean("shipMotion", w->shipMotion);
     boolean("clearStreams", w->streams.clear != 0);

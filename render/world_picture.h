@@ -419,6 +419,13 @@ class WorldPicture {
   // (Chris, 2026-11-17). Off: the mirror as this renderer drew it before (seen low over the sea the water mirrors mostly
   // the sky there). With ray tracing on it changes nothing. May be set at any time. A player's option, if one is wanted.
   void SetStrongWaterMirror(bool on);
+  // [snowswitch] The hollows' shade on lying snow baked once over the map (Terrain::snowBake, [snowbake]) instead of worked
+  // out per pixel: ON at first (Chris, 2026-12-18, after the 4K close-ups: the same picture, every pixel within 1 of 255;
+  // the ground's pass about 0.5-0.6 ms less at 4K on snow). On the card: two bytes a texel, two texels a world unit each way
+  // (8 MB on a map 1024 units wide such as Seton's, 32 MB at 2048, at most 128 MB: 8192 a side), made only once snow lies and
+  // kept until the next map even when turned off. Off: per pixel, as before. May be set at any time (the bake made when first
+  // wanted; turned on mid-snow, its small compute pass may be made then, once). A player's option.
+  void SetSnowBake(bool on);
   // [keepdefault] The particles kept on the card from frame to frame, only the newborn sent (Particles::keepOnCard): ON at
   // first (12-15: late in a big battle the frame's thread about 2 ms less, the card about 2.8 ms; the same picture). Off: all
   // that live sent each frame, as before. May be set at any time (the next frame gathers the other way).
@@ -846,6 +853,8 @@ class WorldPicture {
   // the copy handed out, under the units' icons, as the original's RenderResources draws them (16 pixels across at
   // ui_StrategicIconScale 1: icons.playerScale); the kept ground never has them. True unless given: the deposits' icons
   // show as they did before this switch (the viewer's --picture).
+  // [minimapframe] May come between LifeBarAnchors and the Draw after it (the interface's order): when the ground is drawn
+  // anew, the frame LifeBarAnchors began is ended unseen and that Draw prepares its own (the anchors given stay right).
   const std::vector<uint32_t>& DrawMinimap(int width, int height, bool resourceIcons = true);
   // [spikes] (measurements only: the viewer's --minimap-test) the minimap's ground drawn anew the old way, into the window
   // resized to the minimap's size and back, instead of into the device's picture of its own (SetPhotoWindow). Off.

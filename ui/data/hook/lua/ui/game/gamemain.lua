@@ -177,6 +177,29 @@ function StartupSequence(avatars)
     end
 end
 
+-- FA Remastered: the game's screen first shown (2026-12-18; /moho64ui/lua/savedgame.lua, ScreenShown: a loaded game's
+-- selection, panels and chat go back then). A game's screen starts hidden (CreateGameInterface's HideGameUI('on')) and
+-- its opening shows it (HideGameUI('off') once its panels have slid in); a campaign's is never hidden at the start, so
+-- its first frame counts (OnFirstUpdate below). RemasterScreenShown: true from then on, so a hidden screen after it is
+-- the player's own (HideGameUI) or a film's, not the opening's: a save keeps the player's.
+-- (the loading screen's own HideGameUI('off') comes before there is a screen: not counted)
+RemasterScreenShown = false
+function RemasterFirstShown()
+    if RemasterScreenShown or gameUIHidden or not GetGameParent() then return end
+    RemasterScreenShown = true
+    import("/moho64ui/lua/savedgame.lua").ScreenShown()
+end
+local RemasterGameHideGameUI = HideGameUI
+function HideGameUI(state)
+    RemasterGameHideGameUI(state)
+    RemasterFirstShown()
+end
+local RemasterGameCreateUI = CreateUI
+function CreateUI(isReplay)
+    RemasterScreenShown = false  -- (a new screen)
+    return RemasterGameCreateUI(isReplay)
+end
+
 -- FA Remastered: the replay timeline (ours: /moho64ui/lua/timeline.lua), made while a replay plays once the game's
 -- screen is there (also after the timeline's jump back, which makes the interface anew). A replay that is a report
 -- opened from the main menu (/moho64ui/lua/reportopen.lua, 2026-11-28) then goes to 30 s before the player's asking
@@ -184,6 +207,8 @@ end
 local RemasterGameOnFirstUpdate = OnFirstUpdate
 function OnFirstUpdate()
     RemasterGameOnFirstUpdate()
+    import("/moho64ui/lua/savedgame.lua").HoldViewsUnderCover()  -- (after the game's own unlock: a loaded game's views)
+    RemasterFirstShown()  -- (a campaign's screen is never hidden at the start: shown now)
     ForkThread(RemasterFirstStartCheck)
     if SessionIsReplay() and rawget(_G, 'moho64ui_ReplayTimeline') then
         import("/moho64ui/lua/timeline.lua").Create()
@@ -259,6 +284,9 @@ end
 -- "original"), .cover (texels: the texels shown { x0, y0, x1, y1 }; window: the window's size { w, h }; at the last
 -- layout of a remastered picture or film).
 RemasterLoadScreen = { loading = false, under = false, stillLeft = false, transit = false, cover = false }
+-- The cover itself (the remastered one, while it is there; false with the original's): a loaded game's views wait for
+-- it to begin fading (/moho64ui/lua/savedgame.lua, HoldViewsUnderCover).
+RemasterCoverControl = false
 
 -- The remastered file for the profile's loading faction with the extension `ext` ('.dds' the still, '.sfd' the film),
 -- or false: the option says Original, or there is no such file for that faction.
@@ -522,6 +550,7 @@ do
         local stop = provider.StopLoadingDialog
         provider.StopLoadingDialog = function(self)
             local picture = RemasterLoadingPicture()
+            RemasterCoverControl = false
             if not picture then
                 RemasterLoadScreen.transit = "original"
                 return stop(self)
@@ -539,6 +568,7 @@ do
             Bitmap = bitmap
             if not done then error(why, 0) end
             RemasterLoadScreen.transit = picture
+            RemasterCoverControl = cover
             if cover and not IsDestroyed(cover) then
                 RemasterCover(cover)
                 -- (its IN TRANSIT line under the emblem, as on the loading screen; nothing hangs under it here)

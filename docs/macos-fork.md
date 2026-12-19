@@ -6,13 +6,14 @@ meets no conflict. The four changes that make the program build and run on a Mac
 11 December 2026, as the maintainer committed them ([pull request 17](https://github.com/invictus-1/FA-Remaster/pull/17)):
 `std::numeric_limits` in place of `FLT_MAX` and `FLT_EPSILON` in two files of the renderer; the `-mcpu=x86_64_v2`
 flag only where the target is x86-64; operator new and delete not replaced on Apple; and a character a face has
-not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file,
-the launcher, one line of the README, the lines that make a saved game work on a Mac (below), the lines that bring
-the screen back after a load (below), the lines that end the frame the minimap's drawing finds begun (below), and the
-lines that keep a loaded game's view locked until its interface is shown (below). What this fork had mended on its own
-for a day — the pointer nobody reported (his issue 19), the music, the other cameras, the camera spots and the recall's
-reason after a load (his issue 20) — the author mended his way on 17 December 2026, and the fork took his at its sync of
-18 December 2026; his next 103 commits, to `1ce7fb33`, came in at the sync of 19 December 2026.
+not taken from the game's Arial. This fork has them as he wrote them, and differs from the parent in this file, the launcher, one line of the README and
+the lines that make a saved game work on a Mac (below). What this fork had mended on its own for a day or two — the
+pointer nobody reported (his issue 19), the music, the other cameras, the camera spots and the recall's reason after a
+load (his issue 20), the screen after a load, the hold of a loaded game's view until the world shows, the minimap's
+frame — the author made his own: the first on 17 December 2026, the last three on 19 December 2026, after the fork's
+requests to him (the parent's 22 to 25: the ideas of 23 to 25 taken, his way; 22, saving on a Mac, open when this was
+written). The fork took his at its syncs of 18 and 19 December 2026 (`25b15876`, `1ce7fb33`, `7d6764e3`), and its own
+versions of the last three are gone since the last of them.
 
 ## What ran on a Mac
 
@@ -141,11 +142,22 @@ the first: that is how long Rosetta takes to start a program.
 
 ## The screen after a load
 
+**The screen after a load is the author's own since 19 December 2026**: `0d483ed1`, the idea of this fork's request to
+him (the parent's 25), made his way — `ui/data/lua/savedgame.lua`, "The game's screen", and the hook of `gamemain.lua`.
+His `ui/tests/saved_game.lua` checks it, and his `docs/ui-saveload.md` says what he keeps. What the fifth sync loses of the
+fork's screen: the build mode; the chat window's being open; the scroll of the construction panel's second list
+(`secondaryChoices` of `construction.lua`); and a command mode of a kind his leaves out (a cheat's, a build template's, or
+any but an order's and a build's: the fork's kept any whose data a save can hold). What it gains: the panels under a hidden
+interface, which the fork's did not. At the fork's sync of that day (`7d6764e3`) his came in and the fork's own files went:
+`ui/data/lua/savedscreen.lua` and `ui/tests/saved_screen.lua`. What follows is how this fork kept the screen for two days
+before, kept for the record, with what was read on a Mac.
+
 The engine's saved game keeps the cameras, the control groups, the map split, the camera spots and positions, the reason
-a recall cannot be asked for and the music — the author's own since his `25b15876`, after his issue 20 — and leaves the
-rest of the screen (`docs/ui-saveload.md`: "Lost and not needed: the current selection, as in the original"). This fork
-keeps the screen too. `ui/data/lua/savedscreen.lua` is this fork's own file; the engine's `ui/data/lua/savedgame.lua` has two
-lines added, each calling it inside a `pcall`, so that neither a save nor a load can be broken by it.
+a recall cannot be asked for and the music — the author's own since his `25b15876`, after his issue 20 — and until his
+`0d483ed1` left the rest of the screen (`docs/ui-saveload.md` as it stood until then: "Lost and not needed: the current
+selection (as in the original)"). This fork kept the screen from 17 December 2026: `ui/data/lua/savedscreen.lua`, its
+own file, called by two lines added to the engine's `ui/data/lua/savedgame.lua`, each inside a `pcall`, so that neither
+a save nor a load could be broken by it.
 
 What comes back after a load: the units selected; the command mode with its data (a build order chosen, and the like) and
 the build mode; the construction panel's view (the build view, the attached units or the enhancements), its tab and its
@@ -182,21 +194,20 @@ each where its cause is:
   system for it), so the edge does answer a pointer that rests there. His test is `ui/tests/edge_pointer.lua`: on a Mac,
   without a window, 12 checks, 0 failed. This fork had its own lines for the edge alone (`[mousereported]`, its requests
   12 and 14); they were dropped at its sync of 18 December 2026 for his.
-- *A loaded game answers no input until its interface is shown* — the game's own lock, kept; what is left to this fork
-  in it. The game locks the view as it makes the screen (`gamemain.lua`: `CreateUI`; `worldview.lua`'s `LockInput` stops
-  every input, the keys with the pointer, and hides the cursor) and unlocks it at its first frame (`OnFirstUpdate`), 3.5
-  seconds before anything can be seen. The author's rule leaves one case: a pointer that does stand at the edge of a full
-  screen when a game loads. The window says so at once, and the view, unlocked under the loading picture, slides the
-  camera away before anything is seen. `ui/data/hook/lua/ui/game/worldview.lua`, a hook of this fork, keeps that
-  unlocking for a game whose screen is restored, and locks the views that are there when it is asked (the engine's
-  restore of a split screen makes them anew, and a view made anew is unlocked): `savedscreen.lua` asks for it
-  (`RemasterKeepLockedUntilShown`) and ends it as the interface is shown (`RemasterUnlockInputNow`), when what the game
-  asked for meanwhile is answered and nothing it did not ask for. From the showing on the keys and the clicks work at
-  once. Read in the game's window on the build of the sync of 18 December 2026, a save whose camera stood at 552.5 where
-  the edge moves it, and the interface told at once that the pointer stands at the left edge: with the fork's hook the
-  view stays locked and the camera at 552.5 until the interface is shown; with the author's code alone (a save made with
-  `/noscreen 1`, which has none of the fork's screen) the view is unlocked from its first frame, and by the third second
-  the camera is at 8.9, the map's edge, and the interface is shown so.
+- *A loaded game's views stay still until the world shows* — the author's own since 19 December 2026: `cad8e782` and
+  `8fab007b`, the idea of this fork's request to him (the parent's 24), made his way. The game locks the view as it makes
+  the screen (`gamemain.lua`: `CreateUI`) and unlocks it at its first frame (`OnFirstUpdate`), 1.5 seconds before its
+  cover begins to fade; and the engine's restore of a split screen makes the views anew, which take input at once. So a
+  pointer that does stand at the edge of a full screen when a game loads, or an arrow key held, took the camera away
+  unseen (the author measured 662 world units, to the map's edge; this fork 544). His `savedgame.lua`
+  (`HoldViewsUnderCover`) locks the views at the load and lets them go once the world shows (the cover begins to fade;
+  at the latest 5 seconds on), not into a film the game plays nor where the game's scripts locked them meanwhile. His
+  test is `ui/tests/load_edge.lua`. Read on a Mac on the build of the fifth sync: without a window, `left` and the split
+  one: the camera moved 0.00 until the fade began at 1.52 s, and the views took input at 1.53 s, the next frame; in the
+  game's window through the launcher: moved 0.00, the fade began at 1.50 s and the views took input at 1.65 s, nine frames
+  on, which fails his line's bound of 0.1 s and nothing else. Why a window takes nine frames there is not read: his test
+  stamps both moments on the first frame each is seen. (For two days this fork kept the views locked by a hook of
+  `worldview.lua` until the interface was shown; gone since the fifth sync.)
 
 (For some hours on 17 December the first mend of this fork did otherwise: the views stayed locked after the showing too,
 until the mouse moved, and the arrow keys were not answered; and the camera was put back once more at the showing. Both
@@ -221,11 +232,11 @@ copy of the player's settings, a save made in one start and loaded from the main
 at 16.80 s before the save and at 16.82 s two frames after the load; the peace's `Music#6` at 38.84 s and at 38.86 s.
 Not kept by either: which cue of a list is next (one cue in each here).
 
-**The screen read again.** 1.5 seconds after the screen is put back, `savedscreen.lua` reads it once more (`Collect` into
-a clean table) and compares every field with what the save kept. Each difference is a line of the log, `moho64ui: a loaded
-game's screen, not as it was saved: screen.chat.pinned: saved true, now nil`, so a player's own log says what did not come
-back. That the reading is not an empty one was seen once: with the chat's pin kept from being put back, that line was in
-the log and the check below failed on two of its lines.
+**The screen read again.** The author's too since `0d483ed1`: some 1.5 seconds after the screen shows every kept item
+is read again, and one that differs is a line of the log, `FA Remastered: the screen after the load: <item> saved <x>,
+now <y>`. This fork's reading, of 17 December 2026, was the same in its fashion (`savedscreen.lua`: `Collect` into a
+clean table, each field compared with the save's). That it was not an empty one was seen once: with the chat's pin kept
+from being put back, that line was in the log and the check failed on two of its lines.
 
 **What else differs after a load.** Read whole the same day, to the question whether a save gives the game back as it was.
 *The simulation:* a game with two AIs, saved at tick 300 and read at tick 900 by a script run in the simulation
@@ -274,7 +285,8 @@ kind, place, health): 924 units, one checksum, 385875968, in the game never save
 each load: no difference. Not checked: a game with mods, the remastered sounds where another wave takes the original's
 place.
 
-The check is `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`: `save` sets a screen up in a live
+The fork's own check of it was `ui/tests/saved_screen.lua`, after the fashion of `ui/tests/saved_game.lua`, gone since
+the fifth sync: `save` set a screen up in a live
 game (a selection, a build order chosen, the build mode, the panels, the minimap off, the map split, the chat, the idle
 list, the camera where the screen's edge moves it), reads it as nineteen values (the camera's place, zoom, heading and
 pitch among them), keeps them in the preferences and quick-saves; `load` loads that save from the main menu with the
@@ -333,6 +345,20 @@ without a window, and the menu, `load` and `edge` in the window through the laun
     moho64ui --init <init.lua> --prefs <a copy> --stage setup --size 1920x1080 --lua ui/tests/saved_screen.lua --lua-again \
              --game-lua ui/tests/saved_screen.lua --frames 400000 --seed 9 --log screen-left.log -- /savecase left
 
+**The checks on the build of the fifth sync** (his `7d6764e3` merged into the fork, 19 December 2026), on a Mac, without a
+window and without sound, each `TEST done: 0 failed`: his `ui/tests/saved_game.lua` (`save`, `load`, `ingame`, `dialog`
+and `blocked`: the screen among what it asks for now), his `ui/tests/load_edge.lua` (`save`, `left`, the control `middle`,
+and the same with the screen split), his `ui/tests/edge_pointer.lua` (12 checks) and `ui/tests/sound.lua` (58), and
+`--check-lua` (8,002 files). In the game's window, through the launcher: the menu, `closed in order`; his `load`: 0 failed,
+the world loaded in 2.45 s; his `left`: the camera stays under the cover, and one line red, as told above; and a game
+with a control group and the minimap shown, saved and loaded over itself, went on from its 20th to its 60th second
+(below, the minimap's frame). The commands of his check of the edge (his saved game check's are above, under saving):
+
+    moho64ui --init <init.lua> --prefs <a copy> --stage setup --session <a game's configuration> --seed 7 \
+             --game-lua ui/tests/load_edge.lua --frames 400000 --log edge-save.log -- /edgecase save
+    moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/load_edge.lua \
+             --game-lua ui/tests/load_edge.lua --frames 400000 --log edge-left.log -- /edgecase left
+
 The same day, before the check was in the tree and before the minimap's mend, the screen was compared in the game's window
 by a script outside the repository, over a running game and from the main menu: none different. Not checked: several kinds
 of units selected with a factory among them (the check's game has a commander alone), so the build view's tabs (T1 to T4,
@@ -340,31 +366,36 @@ the templates) and the scroll were put back only as they already were; and the o
 
 ### The minimap's frame
 
-`render/world_picture.cpp`, lines added in `DrawMinimap`: nine lines of this fork in the parent's file. With any unit in a
-control group, the main view asks the picture for the life bars' anchors while the interface is drawn (it writes the unit's
-sets under its bars), which begins the frame the host's drawing was to draw; the minimap's own frame, wanted in the same
-pass whenever its ground is drawn anew, found the device in that frame and began a second one. On the Vulkan device that
-second frame waits for a fence nothing signals: the game stands still. Seen as the first drawing of the minimap after the
-load of a save that has a control group (four seconds after the screen came); in a game that goes on the same drawing
-comes as the hour changes. The frame that was begun is ended unseen first, as `TakePhoto` does. With those lines a game
-with a control group and its minimap shown ran on from its 13th to its 53rd second, and the loads above passed.
+`render/world_picture.cpp`, `DrawMinimap`: the author's own since 19 December 2026 (`b3095c58`, the idea of this fork's
+request to him, the parent's 23). With any unit in a control group, the main view asks the picture for the life bars'
+anchors while the interface is drawn (it writes the unit's sets under its bars), which begins the frame the host's drawing
+was to draw; the minimap's own frame, wanted in the same pass whenever its ground is drawn anew, found the device in that
+frame and began a second one. On the Vulkan device that second frame waits for a fence nothing signals: the game stands
+still (in the author's reading Direct3D 12 faulted in the driver). Seen here as the load of a save that has a control
+group, with the minimap shown. Read on 19 December 2026 in the game's window: on his `1ce7fb33` without the mend no frame
+came after the load; with it the loaded game goes on. His lines end the frame that was begun, unseen, as the nine of this
+fork did for two days (gone since the fifth sync). The scenario, a script outside the repository: a game with a control
+group and the minimap shown, saved, loaded over itself, then 40 game seconds. On the build of the fifth sync, in the
+window: the loaded game's screen shown at 20.3 s of the game, the game on to its 60.7 s, `closed in order`.
 
 ## Not working, or not checked
 
-- **A pointer standing at the screen's edge when a game loads.** The author's rule (`6765493a`) has a live window tell a
-  new interface where the pointer stands, and the game unlocks the view at its first frame, under the loading picture:
-  with his code alone the camera slid 544 units, to the map's edge, before the interface was shown (above). This fork's
-  hook holds the view until the interface is shown. Not told to the author: his issue 19 stands as he left it.
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
   lens on: the parent mended that on 13 December 2026 (`cb5a34b1`: the bloom read another picture's alpha), after
   this fork's last sync; the sync of 16 December 2026 brought the mend in, and the land is drawn since.
-- **The menu is on a black ground**: since the parent's newer commits its flight goes over
-  `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps (the log's warning says so). That map is the
-  author's own remake of Seton's Clutch, not released when this was written: it is to come with the first release as the
-  pack "Maps SETONS_R" (`ui/tools/package.py`), so there is nowhere to take it from yet.
+- **The menu is on dusk, a black ground**: his film is the default background since `70ea6a3d`, and its files
+  (`films/menu_<height>.mp4` and `.jpg` beside the program) are not released; its flight would go over
+  `/maps/SETONS_R/SETONS_R.scmap`, which is not among the installed maps either. That map is the author's own remake of
+  Seton's Clutch, not released when this was written: it is to come with the first release as the pack "Maps SETONS_R"
+  (`ui/tools/package.py`), so there is nowhere to take it from yet. The log says "the menu's background: film -> dusk" and
+  warns of the map.
 - **A replay** has not been played on a Mac, so whether the ARM build is the Windows build's beat for beat is not
   known; the project showed it for x86-64 only.
 - **Cyrillic in the decorative faces** was checked on the main menu only, not on the other screens.
+- **The screen after a load** is his (above): he keeps not the build mode and three parts more that the fork's kept, and
+  his test tries neither a save made with the interface hidden nor an open list of idle units, as his `docs/ui-saveload.md`
+  says itself (the test's army has no idle unit). This fork's check looked at both, its `hidden` case at the first and its
+  `save` and `load` at the second; it went with the fifth sync.
 - **The picture under his texture streaming** was not looked at. It came in with the sync of 19 December 2026 (his
   `2e30ea45`: on by default in a game — a unit's texture larger than 512 is made at a smaller size first, at its full size
   once it is drawn large; `remaster_texture_streaming 0` turns it off) and here goes over MoltenVK. In that day's runs it

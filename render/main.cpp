@@ -381,10 +381,12 @@
 //           redrawn ground read back at once, waiting for the card, as before WorldPicture's read-back later; `step=<s>`: how far
 //           the clouds move each time (0.25 unless given: past a tenth it is a weather cut, World::weatherCuts, which restarts the
 //           air's and the clouds' histories at once; a game's weather moves by less, 0.08 is one)
-// --side-check off|minimap  (gate G7) with --picture: thirty frames of the game's one moment (--tick's beat) through the pixel
-//           interface, in steady rain, the last written to the --picture file; `minimap`: the minimap's ground drawn before the last
-//           four of them (a side picture: WorldPicture::DrawMinimap, its first drawing). A side picture leaves the game's
-//           next frames alone, so the two runs' files must be the same picture: the renderer's gate_side.sh compares them
+// --side-check off|minimap|anchors-minimap  (gate G7) with --picture: thirty frames of the game's one moment (--tick's beat)
+//           through the pixel interface, in steady rain, the last written to the --picture file; `minimap`: the minimap's ground
+//           drawn before the last four of them (a side picture: WorldPicture::DrawMinimap, its first drawing); `anchors-minimap`:
+//           the same, with the life bars' anchors asked first (LifeBarAnchors, which begins that frame), as the interface asks
+//           them while it draws, before its minimap. A side picture leaves the game's next frames alone, so the runs' files
+//           must be the same picture: the renderer's gate_side.sh compares them
 // --range-fill  [range fill] with --ranges: the red group filled inside its lines (the original's range_Fill)
 // --wrecks-once-seen  [wrecksseen] a wreck made in the game is drawn only once the army the picture is for (--focus) has
 //           had its place in sight (World::wrecksOnceSeen; off: the original's way, drawn under the fog at once)
@@ -2375,9 +2377,9 @@ bool ParseOptions(int argc, char** argv, Options* o) {
       if (const char* s = std::strstr(v, ",step=")) o->minimapTestStep = std::clamp(static_cast<float>(atof(s + 6)), 0.0f, 1.0f);
       o->minimapTestSize = std::clamp(o->minimapTestSize, 16, 2048);
     }
-    else if (a == "--side-check") {  // (gate G7) off|minimap
+    else if (a == "--side-check") {  // (gate G7) off|minimap|anchors-minimap
       o->sideCheck = v;
-      if (o->sideCheck != "off" && o->sideCheck != "minimap") return false;
+      if (o->sideCheck != "off" && o->sideCheck != "minimap" && o->sideCheck != "anchors-minimap") return false;
     }
     else if (a == "--upgrade-test") {  // [hitches] <beat>,<x>,<z>[,<after>[,<from>,<to>]]
       char from[32] = "", to[32] = "";
@@ -2680,7 +2682,13 @@ int main(int argc, char** argv) {
   // (crash report) A fault writes its place, the build and the frames to stderr and to the log (core/crash.h). A run
   // a person watches (no --frames) also keeps a dated log of its own beside the shader cache when --simlog names none
   // (the newest ten stay), and a fault there leaves a small memory dump beside the log and shows one window naming
-  // both. An automatic run opens no log of its own and never waits for a click.
+  // both. An automatic run opens no log of its own and never waits for a click. [crashwatched] A run ends by itself with
+  // --frames, and also with --picture (its picture written: --side-check, --picture-hold and the rest go with it) or one of
+  // the checks that return at once (--gfx-check, --fsr3-check, --framegen-check, --window-cycle): none of those is watched
+  // (a fault there showed the player's window over a scripted run and waited for a click nobody gave, until the script's
+  // kill). (--speed-test without --picture stays watched: it runs beside the picture until the person closes it.)
+  const bool watched = opt.frames <= 0 && opt.picture.empty() && !opt.gfxCheck && !opt.fsr3Check && !opt.framegenCheck &&
+                       !opt.windowCycle;
   {
     std::string log = opt.simLog;
     if (!log.empty()) {
@@ -2688,7 +2696,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "render: the log %s could not be made\n", log.c_str());
         log.clear();
       }
-    } else if (opt.frames <= 0) {
+    } else if (watched) {
       if (const char* local = getenv("LOCALAPPDATA"); local && *local)
         log = moho::LogOpenDefault(std::string(local) + "\\FA Remastered\\logs", "moho64view");
     }
@@ -2696,7 +2704,7 @@ int main(int argc, char** argv) {
     if (!log.empty()) {
       const size_t dot = log.rfind('.');
       const bool ext = dot != std::string::npos && log.find_first_of("/\\", dot) == std::string::npos;
-      moho::CrashSetReport(log.c_str(), ((ext ? log.substr(0, dot) : log) + ".dmp").c_str(), opt.frames <= 0);
+      moho::CrashSetReport(log.c_str(), ((ext ? log.substr(0, dot) : log) + ".dmp").c_str(), watched);
     }
   }
   // (--marks: printed when main ends, after the world and the device, which tell what they still held, are gone)
@@ -2889,6 +2897,7 @@ int main(int argc, char** argv) {
   }
   WorldPicture picture;
   picture.SetParticlesKept(opt.particlesKept);  // [keepdefault]
+  picture.SetSnowBake(opt.snowBake > 0);  // [snowswitch] (the viewer's --snow-bake on or off only: on is the game's 2 texels a unit whatever n; off unless given, as its own drawing)
   std::unique_ptr<Window> pictureWindow;  // --picture-window
   // [restart] (--picture-restart) the game as it was set up, to start it again; and the beats of the first game handed to the
   // picture under a lock, no longer once the picture has begun the game again
@@ -4917,7 +4926,11 @@ int main(int argc, char** argv) {
       }
       std::vector<uint8_t> bytes;
       for (int i = 0; i < frames; ++i) {
-        if (opt.sideCheck == "minimap" && i == frames - after) picture.DrawMinimap(300, 300, opt.minimapResources);
+        if (opt.sideCheck == "anchors-minimap" && i == frames - after) {  // (the frame begun by LifeBarAnchors, then the minimap)
+          std::vector<WorldPicture::LifeBarAnchor> anchors;
+          picture.LifeBarAnchors(camera, w, h, moment, &anchors);
+        }
+        if (opt.sideCheck != "off" && i == frames - after) picture.DrawMinimap(300, 300, opt.minimapResources);
         const std::vector<uint32_t>& pixels = picture.Draw(camera, w, h, moment);
         if (i + 1 < frames) continue;
         if (World* pw = picture.world()) {  // (for a hunt after a failure: the last frame's view as one number, and how wet)
