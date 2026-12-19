@@ -94,9 +94,19 @@ ForkThread(function()
     local rec = S.recommendation
     LOG("TEST note recommended: " .. tostring(rec and rec.text) .. " | " .. tostring(rec and rec.reason))
     check("the renderer's suggestion is there", rec ~= false and rec ~= nil, true)
-    if rec then
+    -- (the renderer's request 102, 2026-12-18: the advice by the late game's need without what is made ahead, with Texture
+    -- Streaming on by default: 4 GB High with Medium textures; 8 GB High with full textures, the defaults' picture: the
+    -- imitated card has no ray tracing, so Ultra is High there and the strip asks no change)
+    check("the advice counts the streaming chosen", rec and string.find(rec.reason or "", "with texture streaming", 1, true) ~= nil, true)
+    if rec and card > 4096 then
         Choose('texture_level', 0)
         Wait(40)
+        check("at " .. card .. " MB High with full textures recommended (no ray tracing here)", rec.want.remaster_preset == 3 and rec.want.texture_level == 0, true)
+        check("the defaults' Ultra is that picture without ray tracing: the strip asks no change, no button", S.recommendation.differs == false and S.use:IsHidden(), true)
+    elseif rec then
+        Choose('texture_level', 0)
+        Wait(40)
+        check("at " .. card .. " MB: High with Medium textures recommended", rec.want.remaster_preset == 3 and rec.want.texture_level == 1, true)
         check("the defaults are not what is recommended for this card: the strip says so", S.recommendation.differs, true)
         local line = false
         for _, l in S.lines do
@@ -132,7 +142,42 @@ ForkThread(function()
     Wait(40)
     check("the Remastered tab: the strip again", S.hidden, false)
 
+    -- Texture Streaming (2026-12-18, the renderer's request 101: only the units' textures and what is made ahead move;
+    -- Low textures do not stream): the estimate with it off is higher at High textures, the same at Low
+    local function Total(set) return moho64ui_CardMemoryEstimate(strip.Choice(set)).total end
+    local hiOn, hiOff = Total({ texture_level = 0, remaster_texture_streaming = 1 }), Total({ texture_level = 0, remaster_texture_streaming = 0 })
+    local loOn, loOff = Total({ texture_level = 2, remaster_texture_streaming = 1 }), Total({ texture_level = 2, remaster_texture_streaming = 0 })
+    LOG(string.format("TEST note Texture Streaming: High %.0f MB on, %.0f MB off; Low %.0f on, %.0f off", hiOn, hiOff, loOn, loOff))
+    check("High textures: streaming off needs more memory", hiOff > hiOn + 500, true)
+    check("Low textures: the same either way", math.abs(loOff - loOn) < 1, true)
+    check("the setting unset counts as on (its default)", Total({ texture_level = 0 }), hiOn)
+    local offSet = { texture_level = 0, remaster_texture_streaming = 0 }
+    local named = false
+    for _, a in strip.Advice(offSet, strip.Needed(moho64ui_CardMemoryEstimate(strip.Choice(offSet)))) do
+        if a.key == 'remaster_texture_streaming' then named = a.saves end
+    end
+    LOG("TEST note with streaming off, turning it on gives back " .. tostring(named) .. " MB")
+    check("streaming off: the advice names turning it on", named ~= false and named > 50, true)
+    -- the row in the dialog: with High textures chosen (the Video tab), off raises what the strip shows, on lowers it
+    Button(buttons, 'video'):OnClick()
+    Wait(40)
+    Choose('texture_level', 0)
+    Wait(40)
+    Button(buttons, 'remaster'):OnClick()
+    Wait(40)
+    Choose('remaster_texture_streaming', 0)
+    Wait(40)
+    local shownOff = S.estimate.total
+    Choose('remaster_texture_streaming', 1)
+    Wait(40)
+    local shownOn = S.estimate.total
+    LOG(string.format("TEST note the strip at High textures: streaming off %.0f MB, on %.0f MB", shownOff, shownOn))
+    check("the strip follows the row: streaming off shows more", shownOff > shownOn + 500, true)
+
     if card <= 4096 then
+        -- (streaming off for this card's cases: on, High textures fit a 4 GB card, 3.2 GB needed: the renderer's 101)
+        Choose('remaster_texture_streaming', 0)
+        Wait(40)
         -- Medium textures on a 4 GB card: the game fits (the renderer's case of 2026-11-17: 2.9 GB needed, though the
         -- total with what is made ahead is over 5): no warning
         Button(buttons, 'video'):OnClick()
@@ -160,6 +205,11 @@ ForkThread(function()
         end
         check("each a real saving, the most first", real and (table.getn(S.advice) < 2 or S.advice[1].saves >= S.advice[2].saves), true)
         check("Texture Detail among them", S.advice[1] and (S.advice[1].key == 'texture_level' or (S.advice[2] and S.advice[2].key == 'texture_level')), true)
+        local streams = false
+        for _, a in S.advice do
+            if a.key == 'remaster_texture_streaming' then streams = true end
+        end
+        check("and Texture Streaming on among them", streams, true)
     end
 
     -- Cancel: the dialog and the strip go, no setting changed

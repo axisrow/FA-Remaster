@@ -39,7 +39,8 @@ double Field(lua_State* L, int t, const char* name, double otherwise) {
 // renderer's estimate of the card's memory for a set of settings (pure arithmetic; any time, no picture needed).
 // `choice` holds plain values as the renderer's CardMemoryChoice: width, height, upscale, temporalUpscale,
 // frameGeneration, samples, textureDetail (0 High, 1 Medium, 2 Low), rayTracing, shadowSize (4096 / 2048 / 1024; 0
-// off), softShadows, atmosphere, groundDetail, weatherEffects, surround, gameSize ("small", "medium", "large").
+// off), softShadows, atmosphere, groundDetail, weatherEffects, surround, textureStreaming (the side: 512 on, 0 or less
+// off; the renderer's request 101), gameSize ("small", "medium", "large").
 // A part with mb 0 and measured false is NOT COUNTED YET (never free: the strip says so).
 int l_CardMemoryEstimate(lua_State* L) {
   luaL_checktype(L, 1, LUA_TTABLE);
@@ -58,6 +59,7 @@ int l_CardMemoryEstimate(lua_State* L) {
   c.groundDetail = Field(L, 1, "groundDetail", c.groundDetail ? 1 : 0) != 0;
   c.weatherEffects = Field(L, 1, "weatherEffects", c.weatherEffects ? 1 : 0) != 0;
   c.surround = Field(L, 1, "surround", c.surround ? 1 : 0) != 0;
+  c.textureStreaming = static_cast<int>(Field(L, 1, "textureStreaming", c.textureStreaming));
   lua_pushstring(L, "gameSize");
   lua_gettable(L, 1);
   if (lua_isstring(L, -1)) {
@@ -165,19 +167,21 @@ int l_CardMemoryNow(lua_State* L) {
   return 1;
 }
 
-// moho64ui_SuggestedPreset([presetNow]) -> { preset = 0..4, texture_level = 0..2, shadow_quality = 1..3, reason = text,
+// moho64ui_SuggestedPreset([presetNow [, streaming]]) -> { preset = 0..4, texture_level = 0..2, shadow_quality = 1..3, reason = text,
 // pending = bool, card_ms = number, card_ms_now = number } | nil: what the renderer suggests for this card (the option
 // keys' own values: remaster_preset, texture_level, shadow_quality), by its memory and ray tracing and, once known, by the
 // card's speed ([speedtest], ui/REQUESTS.md 97): pending while the speed test runs (ask again); card_ms / card_ms_now about
 // how long the card takes for the world's picture with the preset suggested / with `presetNow` (the Remastered Preset set;
 // none or 5, Custom: not known), below 0 when not known. nil without a picture of the world on this thread. It changes
 // nothing: the Options' strip shows it and the player may take it (Chris, 2026-11-17: recommended, never set by itself;
-// max stays the default).
+// max stays the default). `streaming` (the renderer's request 102: the advice by the need with or without Texture
+// Streaming): the side, 512 on, 0 off, as the dialog has it chosen; none: the player's setting.
 int l_SuggestedPreset(lua_State* L) {
   PresetAdvice a;
   const int presetNow = lua_isnumber(L, 1) ? static_cast<int>(lua_tonumber(L, 1)) : -1;
+  const int streaming = lua_isnumber(L, 2) ? std::max(0, static_cast<int>(lua_tonumber(L, 2))) : -1;
   const auto& ask = UserState::From(L)->config().suggestedPreset;
-  if (!ask || !ask(presetNow, &a) || a.preset < 0) return lua_pushnil(L), 1;
+  if (!ask || !ask(presetNow, streaming, &a) || a.preset < 0) return lua_pushnil(L), 1;
   lua_newtable(L);
   auto num = [L](const char* key, double value) {
     lua_pushstring(L, key);

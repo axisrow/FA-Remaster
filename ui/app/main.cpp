@@ -646,6 +646,14 @@ int main(int argc, char** argv) {
       Logf(LogLevel::Info, "moho64ui: M28AI is our variant: %s", hostfs::DisplayPath(m28Variant).c_str());
     else
       Logf(LogLevel::Warning, "moho64ui: %s could not be mounted", m28Variant.c_str());
+  } else if (!originalM28) {
+    // (said loudly: without the variant a game's M28AI is the original's mod from the mods folder, and in our games of
+    // 2026-12-16/17 its AIs stood idle without a line of their own; a program outside the source tree needs --our-mods.
+    // The engine's ask, 2026-12-18)
+    std::string looked;
+    for (const std::string& c : modCandidates) looked += (looked.empty() ? "" : ", ") + hostfs::DisplayPath(c);
+    Logf(LogLevel::Warning, "moho64ui: our M28 variant is NOT here (no m28-variant in %s; --our-mods <folder>): a game with "
+         "M28AI gets the original's mod, whose AIs may stand idle", looked.c_str());
   }
   for (const std::string& folder : moreMaps) {
     if (!vfs.Mount(folder, "/maps")) Logf(LogLevel::Warning, "moho64ui: --maps %s: no such folder", folder.c_str());
@@ -959,8 +967,8 @@ int main(int argc, char** argv) {
   cfg.recoverDevice = [&session](const std::string& mode, std::string* why) { return session.AskDeviceRecovery(mode, why); };
   cfg.deviceState = [&session](lua_State* L) { session.PushDeviceState(L); };
   cfg.cardMemoryNow = [&session](double* total, double* budget, double* used) { return session.CardMemoryNow(total, budget, used); };
-  cfg.suggestedPreset = [&session](int presetNow, ui::PresetAdvice* a) {
-    return session.SuggestedPreset(presetNow, &a->preset, &a->textureLevel, &a->shadowQuality, &a->reason, &a->pending, &a->cardMs,
+  cfg.suggestedPreset = [&session](int presetNow, int streamingSide, ui::PresetAdvice* a) {
+    return session.SuggestedPreset(presetNow, streamingSide, &a->preset, &a->textureLevel, &a->shadowQuality, &a->reason, &a->pending, &a->cardMs,
                                    &a->cardMsNow);
   };
   // [speedtest] (ui/REQUESTS.md 97: moho64ui_StartSpeedTest and the others, the first start's advice)
@@ -992,7 +1000,10 @@ int main(int argc, char** argv) {
   // (its mode as the player's option has it, once known: GameSession::FollowMenuMode; the flight's until then)
   auto backdropMode = [&menuFlight]() {
     const int option = ui::Looks().menuBackground;
-    return !menuFlight || option == 1 ? ui::Backdrop::Mode::Dusk : option == 2 ? ui::Backdrop::Mode::Still : ui::Backdrop::Mode::Flight;
+    return option == 3                    ? ui::Backdrop::Mode::Film
+           : !menuFlight || option == 1 ? ui::Backdrop::Mode::Dusk
+           : option == 2                ? ui::Backdrop::Mode::Still
+                                        : ui::Backdrop::Mode::Flight;
   };
   if (backdropWanted) {
     backdrop = std::make_unique<ui::Backdrop>(&vfs, backdropMode());
@@ -1020,7 +1031,8 @@ int main(int argc, char** argv) {
       render::legacyCampaignLook = ui::Looks().legacyCampaign;  // (the Legacy Campaign Look: taken at Open, per map)
     }
 #endif
-    if (backdrop) backdrop->Begin(ui::Looks().vulkan, ui::Looks().textureDetail, windowed && directWindow, ui::Looks().lightPrototype);
+    if (backdrop) backdrop->Begin(ui::Looks().vulkan, ui::Looks().textureDetail, windowed && directWindow, ui::Looks().lightPrototype,
+                                  ui::Looks().TextureStreamingSide());
   };
   // The front end's state. A new one is made when a game is left (the original makes a new state
   // for every change between front end and game, FA exe 0x885de0).
@@ -2007,6 +2019,7 @@ int main(int argc, char** argv) {
     if (target.SavePng(screenshot)) Logf(LogLevel::Info, "moho64ui: screenshot %s", screenshot.c_str());
     else Logf(LogLevel::Error, "moho64ui: cannot write %s", screenshot.c_str());
   }
+  ui::StopRetestWatcher();  // (its thread may still write a line: stopped while the log is there)
   // (the report bundle's first part: what the player did last, in the log of every run that ends in order; ours)
   ui::LogLastEvents("the program ends", 200);
 #ifdef MOHO64UI_WORLD_PICTURE

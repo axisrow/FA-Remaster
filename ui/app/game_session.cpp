@@ -30,6 +30,7 @@
 #include "core/vfs.h"
 #include "core/workers.h"
 #include "draw/draw.h"
+#include "draw/film.h"
 #include "maui/font.h"
 #include "net/beat_exchange_net.h"
 #include "net/lobby_core.h"
@@ -37,6 +38,7 @@
 #include "sim/blueprints.h"
 #include "sim/command_stream.h"
 #include "sim/command_writer.h"
+#include "sim/describe.h"
 #include "sim/fingerprint.h"
 #include "sim/lockstep.h"
 #include "sim/moments.h"
@@ -952,8 +954,10 @@ struct GameSession::WindowPicture {
     int season = -1;  // (0 summer, 1 autumn: LookSettings::season)
     bool rays = false;  // (ray tracing on as it opened: its shaders built, where the card can)
     bool clearWater = true;  // (its water's pipelines are built for it: another one mid-way is built in one frame)
+    int streaming = -1;      // (Texture Streaming's side as it opened: its unit textures made at that size or whole)
     bool operator==(const OpenedWith& o) const {
-      return textureDetail == o.textureDetail && season == o.season && rays == o.rays && clearWater == o.clearWater;
+      return textureDetail == o.textureDetail && season == o.season && rays == o.rays && clearWater == o.clearWater &&
+             streaming == o.streaming;
     }
   };
   OpenedWith pendingWith, shownWith;
@@ -969,6 +973,7 @@ struct GameSession::WindowPicture {
   // The menus' map begun behind a game's world that is over (ServeWindowMap: the score screen), its lighting bundles
   // held for it (HoldLooks) and the picture's other settings still the game's until it is swapped in.
   bool menuBehindGame = false;
+  bool letGo = false;  // (its world let go of under the film, LetGoOfWorld: the next swap's world switches given again)
   std::string failedGameMap;  // (a game's map the picture could not open: not tried again for that launch)
   bool vsync = true;
   int drawnW = 0, drawnH = 0;  // (the window's size as last drawn: the start camera's aspect, ServeLoad)
@@ -982,7 +987,8 @@ struct GameSession::WindowPicture {
   // (Still: the main menu's still picture, Backdrop::Mode::Still; Cover: black coming over the menu's flight at its
   // storyboard's end, held until the battle starts over: GameSession::ServeMenuFlight; Kept: the flight's kept first
   // frame while its map opens, which the live flight then comes in over, a Fade from it: fadeKept)
-  enum class Over { None, Card, Fade, Frozen, Still, Cover, Kept };
+  // Film: the main menu's film, Backdrop::Mode::Film: its still, then its pictures, GiveBackdrop)
+  enum class Over { None, Card, Fade, Frozen, Still, Cover, Kept, Film };
   bool fadeKept = false;
   Over over = Over::None;
   float overAlpha = 1;
@@ -1847,7 +1853,7 @@ void GameSession::KeepMenuMap(const std::string& map) {
   }();
   const LookSettings looks = Looks();
   const WindowPicture::OpenedWith game{looks.textureDetail, looks.season == 1 ? 1 : 0, looks.rayTracing && wp.picture.RayTracingSupported(),
-                                       looks.clearWater};
+                                       looks.clearWater, looks.TextureStreamingSide()};
   std::string why;
   if (reopen) why = "MOHO64UI_FLIGHT_REOPEN";
   else if (!wp.picture.world()) why = "no world shown";
@@ -1857,9 +1863,9 @@ void GameSession::KeepMenuMap(const std::string& map) {
     why = "the Graphics API, the anti-aliasing, the shields' pattern or the lighting prototype changed: the picture is made anew";
   else if (!(wp.shownWith == game)) {
     char b[200];
-    std::snprintf(b, sizeof b, "opened with texture detail %d, season %d, ray tracing %d, clear water %d; the game's %d, %d, %d, %d",
+    std::snprintf(b, sizeof b, "opened with texture detail %d, season %d, ray tracing %d, clear water %d, streaming %d; the game's %d, %d, %d, %d, %d",
                   wp.shownWith.textureDetail, wp.shownWith.season, wp.shownWith.rays ? 1 : 0, wp.shownWith.clearWater ? 1 : 0,
-                  game.textureDetail, game.season, game.rays ? 1 : 0, game.clearWater ? 1 : 0);
+                  wp.shownWith.streaming, game.textureDetail, game.season, game.rays ? 1 : 0, game.clearWater ? 1 : 0, game.streaming);
     why = b;
   }
   if (!why.empty()) {
@@ -1982,6 +1988,8 @@ struct GameSession::BeatViews {
   std::vector<ReadyUnitViews::Asked> asked;          // the units whose states are wanted with them (ReadyUnitViews::asked)
   std::vector<ReadyUnitViews::State> fillingStates;  // and those states
   int fillingArmy = 0;  // the army their recon is for (1-based; 0: none)
+  uint32_t describeId = 0xffffffffu;  // (the unit inspector's unit for this beat, ReadyUnitViews::describeAsked; none: 0xffffffff)
+  std::string describeText;           // (its DescribeUnitText after the beat; empty: not there)
   uint32_t fillingTick = 0;  // the simulation's tick they were taken at (after the beat)
   bool taken = false;   // filled after the beat that FinishBeat finishes
   ReadyUnitViews ready;
@@ -3237,6 +3245,10 @@ void GameSession::End() {
   goneLoopsSaid_ = 0;
   syncsToGive_.clear();
   if (beatViews_) beatViews_->ready.handOvers.clear();  // (a hand-over not taken yet: not for the next game's units)
+  if (beatViews_) {  // (the unit inspector's: a description of this game's unit is not the next one's, whose ids are the same)
+    ReadyUnitViews& r = beatViews_->ready;
+    r.describeAsked = r.describedId = 0xffffffffu, r.describedTick = 0, r.described.clear(), r.describedThere = false;
+  }
   beatSounds_.clear(), beatSoundsDecided_ = false;
   due_ = 0;
   pace = GamePace();
@@ -4197,6 +4209,7 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     // on), and SwapMap lays them on: the game's first frame no longer makes them (1.3-1.6 s before).
     const LookSettings looks = Looks();
     p.SetTextureDetail(looks.textureDetail);  // (the game's Texture Detail)
+    p.SetTextureStreaming(looks.TextureStreamingSide());  // (the Remastered tab's Texture Streaming)
     p.SetSeason(looks.season == 1 ? render::Season::Autumn : render::Season::Summer);  // (the Remastered tab's Season)
     p.HoldLooks(true);
     PictureLooks(p, looks);  // (ray tracing too: the surfaces' shaders made for reflections as the map opens, render request 31)
@@ -4216,6 +4229,7 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     else before = PlayersWater();
     p.SetSeason(static_cast<render::Season>(MenuSeason(map)));
     p.SetTextureDetail(Looks().textureDetail);
+    p.SetTextureStreaming(Looks().TextureStreamingSide());  // (the player's, so that a game may take this world over)
     wp.menuBehindGame = true;
   } else {
     // (the menus' background as it always was: the picture's looks as a picture starts, the summer, the player's
@@ -4225,6 +4239,7 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     else before = PlayersWater();
     p.SetSeason(static_cast<render::Season>(MenuSeason(map)));
     p.SetTextureDetail(Looks().textureDetail);
+    p.SetTextureStreaming(Looks().TextureStreamingSide());  // (the player's, so that a game may take this world over)
   }
   // (the Legacy Campaign Look: the renderer takes it for the world as the map is begun, world_picture.cpp; set before
   // every map, on this thread: a campaign map in the look the player chose, from the next map; others never read it)
@@ -4251,7 +4266,8 @@ void GameSession::BeginWindowMap(bool game, const std::string& map) {
     // Texture Detail, the flight's the player's Season (MenuSeason) and its ray tracing, the dusk background's the summer)
     const LookSettings looks = Looks();
     const bool rays = (game || map == MenuFlight::kMap) && looks.rayTracing && p.RayTracingSupported();
-    wp.pendingWith = WindowPicture::OpenedWith{looks.textureDetail, game ? (looks.season == 1 ? 1 : 0) : MenuSeason(map), rays, looks.clearWater};
+    wp.pendingWith = WindowPicture::OpenedWith{looks.textureDetail, game ? (looks.season == 1 ? 1 : 0) : MenuSeason(map), rays, looks.clearWater,
+                                               looks.TextureStreamingSide()};
   }
   Logf(LogLevel::Info, "moho64ui: the window's picture opens %s behind (%s)", map.c_str(), game ? "the game's map" : "the menus' background");
 #else
@@ -4265,7 +4281,8 @@ void GameSession::OpenWindowPicture() {
 #ifdef MOHO64UI_WORLD_PICTURE
   if (!EnsureWindowPicture(false)) return;
   FollowMenuMode();
-  if (!picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->Direct() && menuBackdrop->map() != failedMenuMap_)
+  if (!picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->Direct() && menuBackdrop->WantsWindowMap() &&
+      menuBackdrop->map() != failedMenuMap_)
     BeginWindowMap(false, menuBackdrop->map());
 #endif
 }
@@ -4277,11 +4294,22 @@ void GameSession::OpenWindowPicture() {
 void GameSession::ServeWindowMap() {
   using Kind = WindowPicture::Kind;
   if (!picture_ && load_ == Load::None) FollowMenuMode();
-  if (!picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->Direct() && menuBackdrop->map() != failedMenuMap_) {
+  // (the film wants no map: one of the menus' opening behind, begun before the mode changed, is let go of)
+  if (!picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->Direct() && !menuBackdrop->WantsWindowMap() && windowPicture_ &&
+      windowPicture_->pending == WindowPicture::Kind::Menu) {
+    WindowPicture& w = *windowPicture_;
+    w.picture.CancelMap(), w.pending = WindowPicture::Kind::None, flightGiven_ = false;
+    if (w.menuBehindGame) GameLooksBack(w);  // (as a map that failed: the game's looks back on the world shown)
+    else w.picture.HoldLooks(false);         // (the flight's looks held for its map: laid on the world shown)
+    Logf(LogLevel::Info, "moho64ui: the menus' map opening behind is not wanted by the film: let go of");
+  }
+  if (!picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->Direct() && menuBackdrop->WantsWindowMap() &&
+      menuBackdrop->map() != failedMenuMap_) {
     const std::string& want = menuBackdrop->map();
     const WindowPicture& wp = *windowPicture_;
     if (!(wp.shows == Kind::Menu && wp.shownMap == want) && !(wp.pending == Kind::Menu && wp.pendingMap == want)) BeginWindowMap(false, want);
-  } else if (picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->BegunDirect() && menuBackdrop->map() != failedMenuMap_ &&
+  } else if (picture_ && load_ == Load::None && menuBackdrop && menuBackdrop->BegunDirect() && menuBackdrop->WantsWindowMap() &&
+             menuBackdrop->map() != failedMenuMap_ &&
              windowPicture_ && windowPicture_->shows == Kind::Game && windowPicture_->pending == Kind::None && GameOver()) {
     // The game is over (the victory or defeat, then the score screen: FAF's score.lua covers the window in black): the
     // menus' map is begun behind the game's world now, so that it is ready when the score screen's Continue leaves
@@ -4323,6 +4351,7 @@ void GameSession::ServeWindowMap() {
   if (wp.pending != Kind::Menu || !wp.picture.MapReady() || (wp.menuBehindGame && wp.shows == Kind::Game)) return;
   if (wp.menuBehindGame) StartAfresh(wp.picture, true);
   if (!wp.picture.SwapMap()) return;
+  if (wp.letGo) StartAfresh(wp.picture, false), wp.letGo = false;  // (after LetGoOfWorld: the world's switches given again)
   wp.shows = Kind::Menu, wp.shownMap = wp.pendingMap;
   wp.pending = Kind::None;
   wp.menuBehindGame = false;
@@ -4362,11 +4391,12 @@ void GameSession::FollowMenuMode() {
   if (!menuBackdrop) return;
   using Mode = Backdrop::Mode;
   const int option = Looks().menuBackground;
-  Mode want = option == 1 ? Mode::Dusk : option == 2 ? Mode::Still : Mode::Flight;
+  Mode want = option == 1 ? Mode::Dusk : option == 2 ? Mode::Still : option == 3 ? Mode::Film : Mode::Flight;
   std::string why;
+  if (want == Mode::Film && !FilmThere(&why)) want = Mode::Flight;  // (no film: the flight, as the default)
   if (want == Mode::Flight && (!menuFlight || menuFlight->state() == MenuFlight::State::Failed)) {
     want = Mode::Dusk;
-    why = menuFlight ? menuFlight->FailedWhy() : "no flight in this program";
+    why += std::string(why.empty() ? "" : "; ") + (menuFlight ? menuFlight->FailedWhy() : "no flight in this program");
   }
   const Mode was = menuBackdrop->mode();
   if (was == want) return;
@@ -4545,6 +4575,23 @@ void GameSession::PushWindowInfo(lua_State* L) const {
   num("keptShownFrames", kept_ ? kept_->shownFrames : 0);
   boolean("keptTaken", kept_ && kept_->taken);
   num("keptTakeSeconds", kept_ ? kept_->takeSeconds : -1);
+  // (the main menu's film: shown this frame, its still or a picture of the video, what its player has done)
+  boolean("filmShown", filmShown_);
+  boolean("filmPlayer", film_ != nullptr);
+  str("filmMissing", filmMissing_);
+  if (film_) {
+    const FilmPlayer::Numbers n = film_->Stats();
+    boolean("filmStill", film_->ShowsStill());
+    num("filmStillW", n.stillW), num("filmStillH", n.stillH);
+    num("filmW", n.videoW), num("filmH", n.videoH);
+    num("filmRate", n.frameRate), num("filmDuration", n.duration);
+    num("filmDecoded", static_cast<double>(n.decoded)), num("filmFrames", static_cast<double>(n.shown));
+    num("filmSkipped", static_cast<double>(n.skipped)), num("filmLoops", n.loops), num("filmSlowed", n.slowed);
+    num("filmDecodeMs", n.decodeMsMax), num("filmSeekMs", n.seekMsMax);
+    boolean("filmStillTaken", film_->StillTaken());
+    str("filmWhy", n.why);
+    boolean("filmHardware", n.hardware);
+  }
 #ifdef MOHO64UI_WORLD_PICTURE
   if (!windowPicture_) return;
   const WindowPicture& wp = *windowPicture_;
@@ -4569,7 +4616,7 @@ void GameSession::PushWindowInfo(lua_State* L) const {
 }
 
 double GameSession::MenuFramePeriod() const {
-  return menuFlight && (flightShows_ || keptShown_) && !picture_ && !sim_ && load_ == Load::None ? 1.0 / 60.0 : 0.0;
+  return ((menuFlight && (flightShows_ || keptShown_)) || filmShown_) && !picture_ && !sim_ && load_ == Load::None ? 1.0 / 60.0 : 0.0;
 }
 
 // The picture over the window the card draws this frame (WindowPicture::Over): the interface's when its drawing gave
@@ -4599,6 +4646,63 @@ void GameSession::GiveBackdrop(WindowPicture& wp, int width, int height) {
                    k.w == width && k.h == height && k.key == KeptKey();
     }
   }
+  // (the main menu's film: its player made when the menu first shows in that mode; its clock runs while the menu shows)
+  const bool filmWanted = menuBackdrop && menuBackdrop->mode() == Backdrop::Mode::Film && menuBackdrop->Direct() && !picture_ && !sim_ &&
+                          load_ == Load::None && width > 0 && height > 0;
+  bool filmChanged = false;
+  const uint32_t* filmPixels = nullptr;
+  int filmW = 0, filmH = 0;
+  if (filmWanted && menuBackdrop->ShownThisFrame()) {
+    const auto now = std::chrono::steady_clock::now();
+    if (!film_) {
+      std::string still;
+      const std::string video = FilmPlayer::Find(FilmFolder(), height, &still);
+      film_ = std::make_unique<FilmPlayer>();
+      film_->Open(video, still);
+      filmOpenedAt_ = now, filmAt_ = {}, filmFirstLogged_ = false;
+      Logf(LogLevel::Info, "moho64ui: the menu's film: %s, its still %s (a window %d high)", video.empty() ? "no video" : video.c_str(),
+           still.empty() ? "none" : still.c_str(), height);
+    }
+    const double dt = filmAt_ == std::chrono::steady_clock::time_point{} ? 0.0 : std::min(0.1, std::chrono::duration<double>(now - filmAt_).count());
+    filmAt_ = now;
+    filmChanged = film_->Advance(dt);
+    filmPixels = film_->Shown(&filmW, &filmH);
+    if (filmPixels) {
+      filmRestarting_ = false;
+    } else if (filmRestarting_ && filmGiven_) {  // (its player in filmEnding_ keeps these pixels while they are the card's)
+      filmPixels = filmGiven_, filmW = filmGivenW_, filmH = filmGivenH_;
+    }
+    if (filmChanged && !filmFirstLogged_) {
+      const double s = std::chrono::duration<double>(now - filmOpenedAt_).count();
+      if (film_->ShowsStill()) {
+        Logf(LogLevel::Info, "moho64ui: the menu's film: its still shown after %.3f s (%dx%d)", s, filmW, filmH);
+      } else {
+        const FilmPlayer::Numbers n = film_->Stats();
+        Logf(LogLevel::Info, "moho64ui: the menu's film: its first picture shown after %.3f s (%dx%d, %.2f frames a second, %.1f s long; decoded %s%s)",
+             s, filmW, filmH, n.frameRate, n.duration, n.hardware ? "on the video card" : "on the processor: ",
+             n.hardware ? "" : n.cardWhy.c_str());
+        filmFirstLogged_ = true;
+      }
+    }
+    const FilmPlayer::Numbers n = film_->Stats();
+    if (!filmPixels && n.videoFailed && n.stillW == 0) {  // (nothing to show: a film that cannot be had falls back, FollowMenuMode)
+      filmMissing_ = n.why.empty() ? "the film cannot be played" : n.why;
+    } else if (n.videoFailed && n.decoded > 0) {
+      // (failed after its first pictures: a driver reset took its device, a decode or start-again error: begun again
+      // once from its start, its last picture shown until the new player has one; a second time, it falls back)
+      Logf(LogLevel::Warning, "moho64ui: the menu's film failed after %lld pictures (%s)%s", n.decoded, n.why.c_str(),
+           filmRestarts_ < 1 ? ": begun again" : ": the background falls back");
+      if (filmRestarts_++ < 1) {
+        filmEnding_.push_back(std::move(film_));  // (its pixels stay alive there: still the card's until the next picture)
+        filmEnding_.back()->Stop();
+        filmRestarting_ = true;
+      } else {
+        filmMissing_ = "the film failed twice (" + n.why + ")";
+      }
+    }
+  } else {
+    filmAt_ = {};
+  }
   if (card_ && card_->wanted && !card_->pixels.empty()) {
     over = Over::Card, alpha = card_->wantedAlpha;
   } else if (flightCovering_) {  // (the flight's loop: black over a second, held until it starts over)
@@ -4610,6 +4714,8 @@ void GameSession::GiveBackdrop(WindowPicture& wp, int width, int height) {
     else over = Over::Fade, alpha = static_cast<float>(1.0 - t);
   } else if (stillShown_ && !still_.empty()) {  // (Still: its one picture, where the movie shows)
     over = Over::Still;
+  } else if (filmPixels) {
+    over = Over::Film;
   } else if (keptWanted) {
     over = Over::Kept;
   }
@@ -4623,6 +4729,9 @@ void GameSession::GiveBackdrop(WindowPicture& wp, int width, int height) {
     else p.SetBackdrop(&wp.black, 1, 1, 1, render::WorldPicture::BackdropFit::Stretch, true);
   } else if (over == Over::Still && wp.over != Over::Still) {
     p.SetBackdrop(still_.data(), stillW_, stillH_, stillW_, render::WorldPicture::BackdropFit::Stretch, true);
+  } else if (over == Over::Film && (filmChanged || wp.over != Over::Film)) {
+    p.SetBackdrop(filmPixels, filmW, filmH, filmW, render::WorldPicture::BackdropFit::Cover, true);
+    filmGiven_ = filmPixels, filmGivenW_ = filmW, filmGivenH_ = filmH;
   } else if (over == Over::Kept && wp.over != Over::Kept) {
     p.SetBackdrop(kept_->pixels.data(), kept_->pw, kept_->ph, kept_->pw,
                   kept_->isStock ? render::WorldPicture::BackdropFit::Cover : render::WorldPicture::BackdropFit::Stretch, true);
@@ -4632,8 +4741,67 @@ void GameSession::GiveBackdrop(WindowPicture& wp, int width, int height) {
   if (over == Over::Kept) ++kept_->shownFrames;
   if (over != Over::Fade) wp.fadeKept = false;
   keptShown_ = over == Over::Kept;
+  filmShown_ = over == Over::Film;
+  // (the film shown over a world the window's picture still holds: the flight's after a live switch, a game's that is
+  // over: that world let go of, its card memory given back over the next frames; the renderer's LetGoOfWorld, the ui's
+  // request 100. Between frames; no beat runs: no game's session here (filmWanted), the flight stopped as the mode left
+  // it, FollowMenuMode; a map opening behind is not here, ServeWindowMap cancelled it)
+  const bool flightIdle = !menuFlight || menuFlight->state() == MenuFlight::State::Idle || menuFlight->state() == MenuFlight::State::Failed;
+  if (filmShown_ && flightIdle && wp.pending == WindowPicture::Kind::None && wp.shows != WindowPicture::Kind::None && p.LetGoOfWorld()) {
+    Logf(LogLevel::Info, "moho64ui: the menu's film: the world the window's picture held (%s) let go of", wp.shownMap.c_str());
+    wp.shows = WindowPicture::Kind::None, wp.shownMap.clear(), wp.shownWith = WindowPicture::OpenedWith{};
+    wp.shownSky = WindowPicture::OpenSky{}, wp.letGo = true;
+    flightShows_ = flightCovering_ = false;
+  }
   if (over != Over::None && (alpha != wp.overAlpha || wp.over != over)) p.SetBackdropLook(alpha), wp.overAlpha = alpha;
   wp.over = over;
+  // (the film ended once a game is made or the mode left it: after the picture over the window was given anew above,
+  // so the card no longer reads its pixels)
+  if (film_ && !filmWanted && over != Over::Film &&
+      (picture_ || sim_ || load_ != Load::None || !menuBackdrop || menuBackdrop->mode() != Backdrop::Mode::Film)) {
+    const FilmPlayer::Numbers n = film_->Stats();
+    Logf(LogLevel::Info,
+         "moho64ui: the menu's film ended: %lld pictures decoded, %lld shown, %lld passed over, %d times again from its start, the clock "
+         "waited %d times; the longest decode %.1f ms, start again %.1f ms%s%s",
+         n.decoded, n.shown, n.skipped, n.loops, n.slowed, n.decodeMsMax, n.seekMsMax, n.why.empty() ? "" : "; ", n.why.c_str());
+    EndFilm();
+  }
+  // (players asked to end: dropped once their thread has ended and the card no longer has their picture, so that
+  // nothing here waits for a thread and no picture handed over goes)
+  if (over != Over::Film) filmGiven_ = nullptr, filmRestarting_ = false;
+  if (!filmEnding_.empty())
+    filmEnding_.erase(std::remove_if(filmEnding_.begin(), filmEnding_.end(),
+                                     [this](const std::unique_ptr<FilmPlayer>& f) {
+                                       int w = 0, h = 0;
+                                       return f->Finished() && (!filmGiven_ || f->Shown(&w, &h) != filmGiven_);
+                                     }),
+                      filmEnding_.end());
+}
+
+// The film's player asked to end and kept until its thread has (GiveBackdrop drops it then; the program's end waits).
+void GameSession::EndFilm() {
+  filmRestarts_ = 0;  // (one start again for each film begun)
+  if (!film_) return;
+  film_->Stop();
+  filmEnding_.push_back(std::move(film_));
+}
+
+// The main menu's film's folder: MOHO64UI_MENU_FILM_DIR, else "films" beside the program.
+std::string GameSession::FilmFolder() const {
+  const char* dir = std::getenv("MOHO64UI_MENU_FILM_DIR");
+  return dir && *dir ? std::string(dir) : hostfs::ProgramFolder() + "/films";
+}
+
+// The film can be had this run: a video or a still for this PC's windows in its folder, and its player has not found
+// it unplayable (no video it can decode and no still). Looked for once.
+bool GameSession::FilmThere(std::string* why) {
+  if (!filmChecked_) {
+    filmChecked_ = true;
+    std::string still;
+    if (FilmPlayer::Find(FilmFolder(), 2160, &still).empty() && still.empty()) filmMissing_ = "no film in " + FilmFolder();
+  }
+  if (!filmMissing_.empty() && why) *why = filmMissing_;
+  return filmMissing_.empty();
 }
 #else
 // (A build without the world's picture, `--headless`: no window's picture to tell of, no flight to pace.)
@@ -4721,7 +4889,8 @@ void GameSession::PresentToWindow(const SoftwareTarget& target, const IntRect& c
     // ([views] a game's split screen or follow camera gone with its game: one view again, also before its world goes)
     if (wp.picture.ViewCount() > 1) wp.picture.SetViews({});
     const bool movie = wp.shows == Kind::Menu && menuBackdrop && menuBackdrop->TakeView(wp.picture, w, h, &camera, &tick);
-    bool world = movie;
+    // (the film covers the window: no world drawn under it, nor before its first picture is there)
+    bool world = movie && !filmShown_ && !(menuBackdrop && menuBackdrop->mode() == Backdrop::Mode::Film);
     // The main menu's flight (ServeMenuFlight): its battle's clock and beats run while the movie shows, and the camera
     // is its path's at the battle's moment; under the loop's cover, once black, the battle starts over (the world not
     // drawn until it is back).
@@ -5200,19 +5369,21 @@ bool GameSession::CardMemoryNow(double* totalMB, double* budgetMB, double* usedM
 #endif
 }
 
-bool GameSession::SuggestedPreset(int presetNow, int* preset, int* textureLevel, int* shadowQuality, std::string* reason, bool* pending,
+bool GameSession::SuggestedPreset(int presetNow, int streamingSide, int* preset, int* textureLevel, int* shadowQuality, std::string* reason, bool* pending,
                                   float* cardMs, float* cardMsNow) const {
 #ifdef MOHO64UI_WORLD_PICTURE
   const render::WorldPicture* picture = windowPicture_ ? &windowPicture_->picture : picture_ ? &picture_->picture : nullptr;
   if (!picture) return false;
   // (the renderer's cardMsNow for the five presets only: Custom, 5, is asked as none)
-  const render::WorldPicture::PresetSuggestion s = picture->SuggestedPreset(presetNow >= 0 && presetNow <= 4 ? presetNow : -1);
+  // (the renderer's request 102: by the late game's need with or without Texture Streaming, the player's unless asked)
+  const int side = streamingSide >= 0 ? streamingSide : Looks().TextureStreamingSide();
+  const render::WorldPicture::PresetSuggestion s = picture->SuggestedPreset(presetNow >= 0 && presetNow <= 4 ? presetNow : -1, side);
   if (s.preset < 0) return false;  // (no device yet)
   *preset = s.preset, *textureLevel = s.textureLevel, *shadowQuality = s.shadowQuality, *reason = s.reason;
   *pending = s.pending, *cardMs = s.cardMs, *cardMsNow = s.cardMsNow;
   return true;
 #else
-  (void)presetNow, (void)preset, (void)textureLevel, (void)shadowQuality, (void)reason, (void)pending, (void)cardMs, (void)cardMsNow;
+  (void)presetNow, (void)streamingSide, (void)preset, (void)textureLevel, (void)shadowQuality, (void)reason, (void)pending, (void)cardMs, (void)cardMsNow;
   return false;
 #endif
 }
@@ -5535,6 +5706,7 @@ void GameSession::OpenPicture() {
     pic->session = this;
     pic->direct = true;
     StartAfresh(wp.picture, false);  // (the per-game settings: the menus' or the game before's go)
+    wp.letGo = false;                // (its world's switches given here and by its first frames)
     wp.picture.SetWorldShown(true);  // (the loading screen had it off; the game's own switch comes with its first frame)
     DressGamePicture(*pic);
     picture_ = std::move(pic);
@@ -5567,6 +5739,7 @@ void GameSession::OpenPicture() {
   if (!shaderCache.empty()) pic->picture.SetShaderCache(shaderCache);  // (checks: --shader-cache)
   if (cardImitationMB > 0) pic->picture.SetCardImitation(true, cardImitationMB);  // (checks: MOHO64UI_CARD_IMITATION)
   pic->picture.SetTextureDetail(Looks().textureDetail);  // (the game's Texture Detail)
+  pic->picture.SetTextureStreaming(Looks().TextureStreamingSide());  // (the Remastered tab's Texture Streaming)
   pic->picture.SetLowLatency(Pacing().lowLatency);  // (the Remastered tab's Low Latency)
   pic->picture.SetSeason(Looks().season == 1 ? render::Season::Autumn : render::Season::Summer);  // (the Remastered tab's Season)
   // (Ray Tracing before Open: the surfaces' shaders are made for reflections when the map opens; the
@@ -6512,6 +6685,7 @@ void GameSession::StartBeatOnThread() {
   static const bool viewsHere = std::getenv("MOHO64UI_VIEWS_HERE") != nullptr;
   BeatViews* views = onSync && !viewsHere ? (readyViews(), beatViews_.get()) : nullptr;
   if (views) views->asked.swap(views->ready.asked), views->ready.asked.clear();
+  if (views) views->describeId = views->ready.describeAsked, views->ready.describeAsked = 0xffffffffu;  // (asked anew for each beat)
   worker_->Start([this, decideSounds, views] {
     using Clock = std::chrono::steady_clock;
     const auto ts = Clock::now();
@@ -6549,6 +6723,10 @@ void GameSession::StartBeatOnThread() {
         s.there = UnitStateOf(*sim_, s.id, &s.state);
         if (s.restrictions) s.restricted = UnitRestrictedBlueprints(*sim_, s.id);
       }
+      // (the unit inspector's unit, as the beat left it: sim/describe.h, it only reads; one to three microseconds)
+      views->describeText.clear();
+      UnitDescription d;
+      if (views->describeId != 0xffffffffu && DescribeUnit(*sim_, views->describeId, &d)) views->describeText = DescribeUnitText(d);
       views->taken = true;
     }
     workerViewsSeconds_ = std::chrono::duration<double>(Clock::now() - tv).count();
@@ -6621,6 +6799,12 @@ void GameSession::FinishBeat() {
     views->taken = false;
     views->ready.views.swap(views->filling);
     views->ready.states.swap(views->fillingStates);
+    if (views->describeId != 0xffffffffu) {
+      views->ready.described.swap(views->describeText);
+      views->ready.describedId = views->describeId;
+      views->ready.describedTick = views->fillingTick;
+      views->ready.describedThere = !views->ready.described.empty();
+    }
     views->ready.sim = sim_.get();
     views->ready.tick = views->fillingTick;  // (the tick they were taken at: views left over from a beat not finished here never match)
     views->ready.reconArmy = views->fillingArmy;

@@ -49,6 +49,9 @@ function Choice(set)
         softShadows = on('remaster_soft_shadows', true), atmosphere = on('remaster_atmosphere', true),
         groundDetail = on('remaster_ground_detail', true), weatherEffects = on('remaster_weather_effects', true),
         surround = true,  -- (the land round the map: on by default where a map has one; counted, the largest case)
+        -- (Texture Streaming: the renderer's side, 512 on, 0 off; its request 101: only the units' textures and what is
+        -- made ahead move)
+        textureStreaming = on('remaster_texture_streaming', true) and 512 or 0,
         gameSize = kGameSize,
     }
 end
@@ -57,7 +60,7 @@ end
 -- as the estimate's own differences. The steps: the option's values in its list's order, the next one that costs less.
 local kLowerable = { 'texture_level', 'remaster_ray_tracing', 'shadow_quality', 'antialiasing', 'remaster_upscale',
     'remaster_frame_generation', 'remaster_atmosphere', 'remaster_weather_effects', 'remaster_ground_detail',
-    'remaster_soft_shadows' }
+    'remaster_soft_shadows', 'remaster_texture_streaming' }
 
 local function Copy(t)
     local c = {}
@@ -120,10 +123,14 @@ local kRecommended = { 'remaster_preset', 'texture_level', 'shadow_quality' }
 -- nil without a suggestion; else { want = {key = value}, differs, text = "Remastered Preset High, ...", reason }
 function Recommendation(set)
     if not rawget(_G, 'moho64ui_SuggestedPreset') then return nil end
-    local s = moho64ui_SuggestedPreset()
+    -- (Texture Streaming as the dialog has it: the renderer's request 102, the need with or without it)
+    local s = moho64ui_SuggestedPreset(nil, Choice(set).textureStreaming)
     if not s then return nil end
     local want = { remaster_preset = s.preset, texture_level = s.texture_level, shadow_quality = s.shadow_quality }
     local names, differs = {}, false
+    -- (without ray tracing Ultra is High: the two presets differ only in it, and the preset's values turn it off where the
+    -- card has none; the renderer then advises High. A player on Ultra there is not told to "change" to the same picture)
+    local noRays = rawget(_G, 'moho64ui_RayTracingSupported') and moho64ui_RayTracingSupported() == false
     for _, key in kRecommended do
         local item = ItemOf(key)
         local value = tostring(want[key])
@@ -131,7 +138,9 @@ function Recommendation(set)
             if st.key == want[key] then value = LOC(st.text or value) end
         end
         table.insert(names, LOC((item and item.title) or key) .. " " .. value)
-        if (set or {})[key] ~= want[key] then differs = true end
+        local now = (set or {})[key]
+        local same = now == want[key] or (key == 'remaster_preset' and noRays and now == 4 and want[key] == 3)
+        if not same then differs = true end
     end
     return { want = want, differs = differs, text = table.concat(names, ", "), reason = s.reason }
 end

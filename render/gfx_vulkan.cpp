@@ -6,8 +6,8 @@
 // - The window's picture is drawn into an image of our own (RGBA8, with its depth, as Direct3D 12's back
 //   buffer) and blitted onto the swap chain's image at the frame's end: pipelines need not know the swap
 //   chain's format, and a capture reads our own image.
-// - Bindings as Direct3D 12's root signature has them: set 0 holds t0-t45 (images, at 16-61), t0-t1 of
-//   space1 (storage buffers, 62-63) and the six fixed samplers (64-69), one set for each combination used
+// - Bindings as Direct3D 12's root signature has them: set 0 holds t0-t47 (images, at 16-63), t0-t1 of
+//   space1 (storage buffers, 64-65) and the six fixed samplers (66-71), one set for each combination used
 //   in a frame (cached, as Direct3D 12's descriptor tables); set 1 holds b0-b3 (uniform buffers at 0-3),
 //   dynamic, pointing into the frame's ring of constants, so a draw only changes four offsets. A compute
 //   shader's storage images (u0-u15) are at 80-95 of set 0; a storage target is in the general layout from
@@ -219,7 +219,7 @@ PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
 bool LoadLoader(std::string* error) {
   if (vkGetInstanceProcAddr) return true;
 #if defined(_WIN32)
-  HMODULE lib = LoadLibraryA("vulkan-1.dll");
+  HMODULE lib = LoadLibraryExA("vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);  // (the loader lives in System32: no planted copy beside the exe)
   if (lib) vkGetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(reinterpret_cast<void*>(GetProcAddress(lib, "vkGetInstanceProcAddr")));
 #elif defined(__APPLE__)
   // (the Vulkan SDK's loader, or MoltenVK itself, which also answers vkGetInstanceProcAddr)
@@ -262,8 +262,10 @@ const char* Result(VkResult r) {
 constexpr int kFrames = 3;
 constexpr int kTexSlots = kTextureSlots;  // (gfx.h)
 constexpr int kCbSlots = 4;
-constexpr uint32_t kTexBinding = 16, kBufferBinding = 62, kSamplerBinding = 64, kStorageBinding = 80;
-static_assert(kTexBinding + kTexSlots <= kBufferBinding && kBufferBinding + 2 <= kSamplerBinding, "Vulkan bindings overlap");
+constexpr uint32_t kTexBinding = 16, kBufferBinding = kTexBinding + kTexSlots, kSamplerBinding = kBufferBinding + 2, kStorageBinding = 80;
+// (gfx_vulkan_dxc.cpp binds the registers to the same numbers: kVulkanBufferBinding, kVulkanSamplerBinding)
+static_assert(kBufferBinding == static_cast<uint32_t>(kVulkanBufferBinding) && kSamplerBinding == static_cast<uint32_t>(kVulkanSamplerBinding) && kSamplerBinding + 6 <= kStorageBinding,
+              "Vulkan bindings overlap");
 constexpr int kStorageSlots = 16;  // u0-u15
 // (every set's bindings are seen by the drawing stages and by compute shaders alike)
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
@@ -653,6 +655,7 @@ class VulkanDevice final : public Device {
   }
   std::unique_ptr<Prepared> PrepareTexture(const TextureDesc& desc) override;  // [spikes]
   Texture FinishTexture(std::unique_ptr<Prepared> prepared) override;
+  bool SwapTextures(Texture a, Texture b) override;  // [texstream]
   std::unique_ptr<Prepared> PrepareBuffer(const BufferDesc& desc) override;
   Buffer FinishBuffer(std::unique_ptr<Prepared> prepared) override;
   void DropPrepared(TextureRec* texture, BufferRec* buffer, VkBuffer staging, const Allocation& stagingMemory);  // (one never finished)
@@ -3759,6 +3762,20 @@ void VulkanDevice::Destroy(Texture texture) {
   freeTextures_.push_back(texture.id);
 }
 
+// [texstream] (gfx.h) The records traded; the sets are made from them as they are bound (this frame's, made before with
+// either as it was, made again).
+bool VulkanDevice::SwapTextures(Texture a, Texture b) {
+  TextureRec* ra = Find(a);
+  TextureRec* rb = Find(b);
+  // (not while recorders work: they read the records unlocked; only a texture of one format, as many layers: its view the same kind)
+  if (parallel_ || !ra || !rb || a.id == b.id || ra->target || rb->target || ra->storage || rb->storage || !ra->view || !rb->view ||
+      ra->format != rb->format || ra->layers != rb->layers)
+    return false;
+  std::swap(textures_[a.id], textures_[b.id]);
+  setDirty_ = true;  // (the frame's sets are found by their views, not the ids: a swapped one finds a new set)
+  return true;
+}
+
 void VulkanDevice::Destroy(Pipeline pipeline) {
   PipelineRec* rec = Find(pipeline);
   if (!rec) return;
@@ -3966,7 +3983,7 @@ bool VulkanDevice::MakePipeline(const PipelineDesc& desc, PipelineRec* out, std:
   std::sort(images.begin(), images.end());
   for (const auto& image : images) {
     const char* wrong = image.binding < kTexBinding || image.binding + image.count > kTexBinding + kTexSlots || image.kind >= SpirvImage::Storage
-                            ? "a texture outside t0-t45"
+                            ? "a texture outside t0-t47"
                         : image.kind == SpirvImage::Scene && !rayTracing_ ? "it traces rays, which this card or its driver cannot"
                                                                           : nullptr;
     if (wrong) {
@@ -4022,7 +4039,7 @@ bool VulkanDevice::MakeCompute(const ComputeDesc& desc, PipelineRec* out, std::s
     const bool storage = image.kind == SpirvImage::Storage || image.kind == SpirvImage::StorageVolume;
     const uint32_t from = storage ? kStorageBinding : kTexBinding, slots = storage ? kStorageSlots : kTexSlots;
     if (image.binding < from || image.binding + image.count > from + slots) {
-      if (error) *error = std::string(desc.name) + ": a texture outside t0-t45 or u0-u15";
+      if (error) *error = std::string(desc.name) + ": a texture outside t0-t47 or u0-u15";
       return false;
     }
     if (image.kind == SpirvImage::Scene && !rayTracing_) {
