@@ -17,7 +17,8 @@ versions of the last three are gone since the last of them.
 
 ## What ran on a Mac
 
-The machine: Apple Silicon (an M5 Pro), macOS 27.0.1; the game's files are FAF's game data, version 3840.
+The machine: a MacBook Pro 14-inch with an Apple M5 chip (10-core CPU: 4 performance and 6 efficiency cores,
+10-core GPU), 24 GB, macOS 27.0.1; the game's files are FAF's game data, version 3840.
 
 - The simulation (`moho64`), built and run on the Mac on 11 December 2026, read the game's files and compiled
   every script of them (`--check-lua`: 8,002, none failed). It has not played a replay there, and whether it is the
@@ -125,7 +126,8 @@ a test compares English words), after the fashion of 30 game seconds:
     moho64ui --init <init.lua> --prefs <a copy> --stage frontend --lua ui/tests/saved_game.lua \
              --game-lua ui/tests/saved_game.lua --frames 200000 --log load.log -- /savecase load
 
-On 16 December 2026 the five cases of that test passed on an M5 Pro: `save` (33.9 MB, half a second), `load`,
+On 16 December 2026 the five cases of that test passed on a MacBook Pro 14-inch with an Apple M5 chip (10-core CPU:
+4 performance and 6 efficiency cores, 10-core GPU), 24 GB, macOS 27.0.1: `save` (33.9 MB, half a second), `load`,
 `ingame`, `dialog` and `blocked` (which needs `MOHO64UI_SAVES=taken`), each `TEST done: 0 failed`. `ingame` runs
 right after `save`, and it and `dialog` want what the lab's suite puts beside the saved games: a file
 `damaged.SCFASaveGame` (the quick save with one byte changed) and a folder named `In The Way.SCFASaveGame`. With
