@@ -262,7 +262,8 @@ bool Open() {
 #else
 #if defined(__APPLE__)
   // (this fork, a Mac: Darwin has no MAP_FIXED_NOREPLACE and refuses its 0x100000; the address is a hint that a free
-  // range gets — 0x200000000000 is one on an M5 Pro, 2026-12-16 — and a range somewhere else is not taken)
+  // range gets — 0x200000000000 is one on a MacBook Pro 14-inch with an Apple M5 chip (10-core CPU: 4 performance and
+  // 6 efficiency cores, 10-core GPU), 24 GB, macOS 27.0.1, 2026-12-16 — and a range somewhere else is not taken)
   void* got = mmap(want, kReserve, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (got != want) {
     if (got != MAP_FAILED) munmap(got, kReserve);
