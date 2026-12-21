@@ -247,7 +247,7 @@ def main():
         for f in sorted(glob.glob(os.path.join(ROOT, "render", "*.cpp"))):
             base = os.path.basename(f)
             win_only = ("window_win32.cpp", "load_test.cpp", "recover_test.cpp", "views_test.cpp")
-            if base != "main.cpp" and (windows or not macos or base not in win_only):
+            if base != "main.cpp" and (windows or (base not in win_only if macos else base != "window_win32.cpp")):
                 add(f, ["-std=c++20", "-w", "-I", os.path.join(ROOT, "src")] + lua_inc + zlib_inc, True)
         if macos:
             metal_mm = os.path.join(ROOT, "render", "gfx_metal.mm")
