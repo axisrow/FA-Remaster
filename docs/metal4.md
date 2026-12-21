@@ -9,7 +9,7 @@ every error text) was kept under this machine's `/tmp` and is not in the reposit
 stands alone.
 
 The machine: MacBook Pro 14-inch, Apple M5 chip (10-core CPU: 4 performance and 6 efficiency
-cores, 10-core GPU), 24 GB, macOS 27.0.1, Xcode's SDK 27.3 (`run`: `xcrun --show-sdk-path`).
+cores, 10-core GPU), 24 GB, macOS 27.0.1, Xcode's SDK 27.3 (`run`: `xcrun --show-sdk-version`).
 The game's Metal backend that exists today is `render/gfx_metal.mm` (2,408 lines, the classic
 Metal API, shaders HLSL → DXC → SPIR-V → SPIRV-Cross → MSL), as this fork's pull request 27
 brings it; the lines named below are its.
@@ -19,8 +19,10 @@ brings it; the lines named below are its.
 - Metal 4 is a second family of API surface inside the same `Metal.framework`: thirty-one
   `MTL4*.h` headers next to the classic ones (`read`: directory listing of
   `Metal.framework/Headers`). Its minimum is macOS 26.0 — every `MTL4` declaration carries
-  `API_AVAILABLE(macos(26.0))`, except four compute-pipeline options and the MSL 4.1 language
-  version, which need 27.0 (`read`: grep over the headers). This Mac (27.0.1) has all of it.
+  `API_AVAILABLE(macos(26.0))`, except four: three compute-pipeline properties (forward
+  progress, contention relief, persistent-kernel optimization) and a `copyFromTensor:` method,
+  which need 27.0; the MSL 4.1 language version is marked 27.0 too, in `MTLLibrary.h`
+  (`read`: grep over the headers). This Mac (27.0.1) has all of it.
 - It is not a different framework or a different device: the same `id<MTLDevice>` hands out the
   Metal 4 objects (`newMTL4CommandQueue`, `newCommandAllocator`, `newCommandBuffer` (note: on
   the device), `newArgumentTableWithDescriptor:`, `newCompilerWithDescriptor:`,
@@ -35,8 +37,11 @@ brings it; the lines named below are its.
   and a classic-compiler pipeline state with no resource bindings runs on an MTL4 encoder and
   draws (`run`: mix test B2). So a port shares its compiled shaders; it cannot share its
   command stream.
-- The old API is not deprecated in these headers; the classic side keeps working
-  (`read`: no deprecation on `MTLCommandQueue`/`MTLRenderCommandEncoder`).
+- The old API is not withdrawn: the classic family keeps working, and none of the engine's
+  own calls carries a deprecation mark (`read`: the marks on `MTLCommandQueue`/
+  `MTLRenderCommandEncoder` are a few old helpers — `insertDebugCaptureBoundary` (10.13),
+  `textureBarrier`, the single-stage `useResource`/`useHeap` (13.0), and the store-action
+  options, deprecated as no-ops on Apple Silicon in 27.0).
 
 ## 2. The mini-program
 
@@ -107,7 +112,7 @@ What the installed SPIRV-Cross can do (`run`; build of 2026-12-02):
   `[[buffer(n)]]`, `[[texture(n)]]`, `[[sampler(n)]]`. Its only id-based mode is the classic
   `--msl-argument-buffers` (an app-filled `MTLArgumentBuffer`, not a Metal 4 argument table).
 - What it cannot emit: the Metal 4 argument-table struct form, residency, any 4.0-only
-  language feature. Nothing in its output names `__METAL_VERSION__` for our shaders.
+  language feature. Nothing in the probed output names `__METAL_VERSION__`.
 - The decisive experiment (`run`; `probe4.mm`): its discrete output, compiled as MSL 4.0 by
   the Metal 4 compiler, runs in an MTL4 pipeline and binds through an `MTL4ArgumentTable` at
   the very same indices — `[[buffer(0)]]` is table buffer slot 0, `[[texture(0)]]` texture
@@ -133,36 +138,37 @@ What the installed SPIRV-Cross can do (`run`; build of 2026-12-02):
 The measured facts of 20 December 2026 on this machine (the table is in the comment under this fork's issue 19; not re-run
 here): a frame of the Remastered look at Retina on Metal takes 33.8 ms, of which the
 processor's side (prepare and draw) is 3.5–4.5 ms and the rest is the card's; in the classic
-look with MSAA 4x, Metal and Vulkan are equal; ray tracing takes 61–63 ms a frame.
+look with MSAA 4x, Metal and Vulkan are equal; ray tracing took 62.7 ms a frame (one timed run).
 
 - The frame is bound by the card, not by the processor: roughly 30 of 33.8 ms are GPU work.
   No API family makes the card draw faster. Metal 4's headline promises are all on the
-  processor's side, and that side is 3.5–4.5 ms — at most about 10 % of the frame, and only
+  processor's side, and that side is 3.5–4.5 ms — at most about 13 % of the frame, and only
   part of it is encoding cost that an API change could touch. Even halving it gains about
   2 ms of 33.8 (`inferred`, from the numbers above).
 - Lower CPU cost, bindless argument tables: the promise fits the engine's binding model — one
-  argument table replaces the six setBuffer calls, the 48+16 texture sets, the sampler sets
-  and the bytes calls of `BindBuffers`/`BindImages` (`read`: `gfx_metal.mm:1388-1457`) with
+  argument table replaces the six buffer sets, the 48+16 texture sets, the sampler sets
+  and the bytes calls (`read`: `gfx_metal.mm:1388-1457`, 1482, 1497-1499) with
   one `setArgumentTable` per draw. That could shrink the 3.5–4.5 ms somewhat. It matters
   little at 33.8 ms; it would matter at a 120 Hz budget (8.3 ms) or on weaker machines
   (`inferred`).
 - The new compiler and binary archives against the compile hitches of about 0.5 s when looks
-  switch: this is the one promise with a plausible user-visible win. The hitches are real
-  (the same runs); my spike measured the driver already caching shader-library compiles
+  switch: this is the one promise with a plausible user-visible win. The hitches are real on
+  this machine — this fork's runs start slow on a first compile — but no number was recorded,
+  and the 0.5 s is an estimate; my spike measured the driver already caching shader-library compiles
   across runs (83 ms first, ~1 ms after), so the hitches are most likely pipeline-state
   creation, which is exactly what `MTL4Archive` and `MTL4CompilerTaskOptions.lookupArchives`
   claim to cache, by a label lookup, across launches (`read`: `MTL4Compiler.h:75`,
   `MTL4Archive.h`). The engine already has the machinery this would hang on: a background
-  pipeline worker and per-pipeline variant maps (`read`: `gfx_metal.mm:773-865`, 705). But
+  pipeline worker and per-pipeline variant maps (`read`: `gfx_metal.mm:773-865`, 420, 705). But
   whether the 0.5 s is pipeline creation, and whether an archive removes it, is a guess until
   someone builds one pipeline with an archive and measures.
-- Ray tracing at 61–63 ms a frame is card-bound two times over. Metal 4's ray-tracing surface
+- Ray tracing at 62.7 ms a frame is card-bound two times over. Metal 4's ray-tracing surface
   here is the same classic acceleration-structure objects with MTL4-typed descriptors and the
   builds moved onto the compute encoder (`read`: `MTL4AccelerationStructure.h`,
   `MTL4ComputeCommandEncoder.h:686-832`) — I found no new speed mechanism in the headers
   (the `MTL4BinaryFunction`/intersection-function path serves pipeline-style ray tracing,
   which the engine does not use; its shaders trace inline with HLSL `RayQuery`, `read`:
-  `render/gfx.h:26-27`). A guess: nothing there changes the 61 ms.
+  `render/gfx.h:26-27`). A guess: nothing there changes the 62.7 ms.
 - What Metal 4 could not give at all: GPU-side frame time — the ~30 ms of Remastered-look
   card work and the ~58 ms of ray-traced card work stay whatever the shaders and the card
   make them (`inferred`, but it is what "bound by the card" means).
@@ -178,7 +184,7 @@ counterpart from the headers. ("Untested" = read in the headers, not run.)
 | resources — buffers, textures, samplers: 963-1157, targets 1158-1195, defaults 1196-1262, blit copies 1044, 1130 | classic `MTLBuffer`/`MTLTexture`/`MTLSamplerState`, upload pages, blit encoder for copies and mipmaps | unchanged classic objects (`run`: the spike created and used them as-is); blit operations move onto the MTL4 compute encoder — `copyFromTexture:...toBuffer:`, `copyFromBuffer:`, `fillBuffer:`, `generateMipmapsForTexture:` (`read`: header; `run`: the texture→buffer readback copy) |
 | pipelines — `BuildPipe` 866-939, `BlendState` 378-401, `Pipe` 403-431, specialization 109-223 and variants map | classic `newRenderPipelineStateWithDescriptor:` from reflected functions; per-feature specialized variants | `MTL4Compiler` + `MTL4RenderPipelineDescriptor`/`MTL4ComputePipelineDescriptor` with `MTL4LibraryFunctionDescriptor{name, library}` (`run`); `MTLVertexDescriptor` and depth-stencil state stay classic and are accepted (`read`: types unchanged; `run`: depth-stencil not exercised). Unspecialized pipelines + `newRenderPipelineStateBySpecialization` + `MTL4BlendStateUnspecialized` map naturally onto the engine's per-variant pipelines (`read`: header; untested) |
 | bindings — `Bindings` 527-533, `BindBuffers` 1388-1412, `BindImages` 1414-1457, `DrawRecorder::Bind` 1541-1570, `Dispatch` 1459-1489 | per-encoder `setBuffers/setVertexBuffers/setFragmentBuffers/setTexture/setVertexTexture/setSamplerState/setBytes/setAccelerationStructure`, dirty flags | the only setter is `setArgumentTable[:atStages:]` (`read`); the dirty flags would write into one `MTL4ArgumentTable` and the draws snapshot it (`run`: table bound once, used by two render passes and a dispatch). The `setBytes` sizes array (slot 29) and the vertex stream (slot 30) become upload-page slices bound by `setAddress:` (`inferred`; the bytes call has no MTL4 equivalent). Vertex attribute strides can ride the table (`setAddress:attributeStride:atIndex:`, `supportAttributeStrides` — `read`, untested); index buffers stay draw-call parameters (`read`: `drawIndexedPrimitives:...indexBuffer:...`) |
-| residency — `useResources:` calls in `BindImages` 1427, 1435 | per-encoder `useResources` for BLAS references | no `useResources` in any `MTL4*.h` (`read`); residency sets on the command buffer and queue instead (`read`: `useResidencySet`), untested |
+| residency — `useResources:` calls in `BindImages` 1427, 1435 | per-encoder `useResources` for BLAS references | no `useResources` in any `MTL4*.h` (`read`); residency sets on the command buffer and queue instead (`read`: `useResidencySet` on the buffer, `addResidencySet` on the queue), untested |
 | encoders and passes — `BeginPass` 1300-1339, `Pause`/`EndPass`/`Resume` 1263-1299, `Resolve` 1341-1360, `CopyTexture` 1362-1381, draws 1572-1628, parallel 1630-1662 | classic render pass descriptor, pass pause/resume by re-encoding, MSAA resolve, parallel encoders (off by default because of TBDR hangs, 640-646) | `MTL4RenderPassDescriptor` (`run`); the pause/interrupt pattern maps to Metal 4's suspending/resuming render encoders (`MTL4RenderEncoderOptionSuspending/Resuming` — `read`, untested); resolve stays a render-pass store action (`read`); draws: same names, same signatures (`run`: `drawPrimitives`) |
 | ray tracing — `CreateGeometry` 1664-1736, `BuildAS` 1738-1761, `MakeScene` 1762-1836, `SetScene` 1832 | classic BLAS/TLAS descriptors, builds in dedicated command buffers, bound per stage at buffer slot 6 + `useResources` | descriptors have MTL4 twins (`MTL4AccelerationStructure.h`: geometry, primitive, instance — with motion and primitive-data options); builds run on the MTL4 compute encoder (`read`: `buildAccelerationStructure:` at `MTL4ComputeCommandEncoder.h:686`); the AS object type stays classic. Binding: no `setAccelerationStructure` exists on any MTL4 encoder (`read`: grep) — presumably a table slot like other resources, but I did not find or test the call. This is the one open hole |
 | frame marks and timestamps — `Mark` 2105-2182, `Timestamp` 2074-2089, profiler 720-726, 2091-2103 | classic `MTLCounterSampleBuffer` timestamps at pass boundaries via a small blit | `MTL4CounterHeap` + `writeTimestampIntoHeap` on the command buffer and `writeTimestampWithGranularity:afterStage:intoHeap:` on the encoders (`read`: `MTL4CommandBuffer.h:174`, `MTL4RenderCommandEncoder.h:648`); the resolve-to-buffer step has an MTL4 form too (`read`; untested) |
@@ -201,7 +207,7 @@ A second backend `render/gfx_metal4.mm` on the same `render::gfx::Device` interf
 game can run both (`inferred` shape; the interface is `read`: `render/gfx.h`). At each step
 the picture is compared with the Metal 3.1 backend and with Vulkan — the device interface's
 capture path (`TakeCapture`/`CapturesLater`, `read`) gives the pixels, and the repository's
-habit of picture-driving checks (`ui/tests/`, 181 scripts, e.g. `screens.lua`) gives the
+habit of picture-driving checks (`ui/tests/`, 180 scripts, e.g. `screens.lua`) gives the
 harness (`read`: the folder; I did not read what each check asserts).
 
 1. Device, allocator, queue, one frame, clear color to a target, present off. Proof: a capture
@@ -217,7 +223,7 @@ harness (`read`: the folder; I did not read what each check asserts).
 5. Ray tracing: descriptors in their MTL4 form, builds on the compute encoder, the scene
    bound through the table — with the open binding question (section 5) answered first.
 6. The compile-hitch experiment: one look-switch pipeline set built with an archive, the
-   0.5 s hitch measured again, before any promise is believed.
+   hitch measured again, before any promise is believed.
 7. Timestamps and the profiler last; they are diagnostics.
 
 ## 7. What this document does not know
