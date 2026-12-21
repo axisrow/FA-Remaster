@@ -494,6 +494,20 @@ expectations added beside his own and passes here on both backends (31 checks).
 - In a window, silent, ended by their timers: the menu on both backends, `closed in order`; the game's own photo of the
   world alike on both; with Metal's validation layer on for a game, no error.
 
+**The edge of the screen in the window, read on this build (22 December 2026).** His `load_edge.lua`, the `left`
+case, silent, in the window: the line the fifth sync's notes have red in a window — `the views take input once the
+world shows, not before` — is green here: the views took input at 1.58 s, the cover began to fade at 1.50 s, inside
+his bound of 0.1 s, as on `main` after the fifth sync. The edge-scroll line of the same case read false twice (the
+camera stood still for its 30 frames) and green in the two window runs of the merge's own build, the camera moving
+156.25 units in the second of them — the program of these runs the same but for the stamp of the notes' commit. A
+probe run of a copy of the case, made to settle the cause, showed the edge working the moment the real pointer
+stood at the edge: the camera slid 659 units to the left edge once the views were unlocked, after the cover began
+to fade, the save's camera having held to that fade. The code says what the line follows in a window: a live
+window tells a loaded interface where the real pointer stands before the case names its synthetic place
+(`ui/app/run_window.cpp` 582–589), and once told, a second telling is refused (`ui/maui/input.cpp` 314); so the
+case's pointer at the left edge is refused and the line follows the real pointer. It belongs to where the pointer
+of whoever is at the Mac rests, not to the build.
+
 Not checked at this sync: the builds of Windows and Linux (the build script's Linux lines are his, with this fork's
 Mac lines beside them, and were not run here); a map with snow on Metal; the world by eye in a window.
 
