@@ -393,7 +393,9 @@ requests: the content in one commit of this fork, his commits not in its history
 the shaders as MSL 3.1, made from the HLSL by DXC and SPIRV-Cross), its changes to the renderer (the shared shaders of
 water, ocean, decals and air, the choice of the backend in `render/gfx.cpp`, `WorldPicture`'s Metal path, the window's
 `CAMetalLayer` handed over in `ui/app/game_session.cpp`) and the rules of `ui/build_ui.py`. Applied to this fork's main
-with three-way merging, 29 files took them without a conflict.
+with three-way merging, 29 files took them without a conflict. With those rules the Mac build takes
+`render/load_test.cpp`, `recover_test.cpp` and `views_test.cpp` out as well (`ui/build_ui.py`'s `win_only`): they are
+the Windows viewer's check entry points, and on `main` they only ever compiled on a Mac as `_WIN32`-guarded stubs.
 
 **What stayed ours.** The first commit of that request (saves, Retina, sockets, an .app bundle) was not taken: the fork
 and the parent have their own, and saving on a Mac is as written above. In `ui/app/window_sdl.cpp` only Metal's lines

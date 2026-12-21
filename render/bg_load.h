@@ -126,7 +126,8 @@ class LoadingDevice final : public gfx::Device {
   void BeginBackgroundPipelines() override;
   void EndBackgroundPipelines() override;
   void SetShaderFeatures(uint32_t features) override {
-    if (Direct() && !Recording()) real_->SetShaderFeatures(features);
+    if (Recording()) return Keep(kSetShaderFeatures, features);  // (replayed in order: the warm frame's variants are picked by its own bits)
+    if (Direct()) real_->SetShaderFeatures(features);
   }
   bool PreferSpecializedShaders() const override { return real_->PreferSpecializedShaders(); }
   void SetDisplayRefresh(int hz) override {
@@ -289,6 +290,7 @@ class LoadingDevice final : public gfx::Device {
   enum Op : uint8_t {
     kSetPipeline, kSetConstants, kSetTexture, kSetStorage, kDispatch, kSetVertexBuffer, kSetIndexBuffer, kSetShaderBuffer, kDraw,
     kDrawIndexed, kBeginPass, kResolve, kCopyTexture, kMark, kUpdateBuffer, kWriteBuffer, kUpdateTexture, kBuildScene, kSetScene, kSetSceneBuilt,
+    kSetShaderFeatures,
     kDestroyBuffer, kDestroyTexture, kDestroyPipeline, kDestroyStructure
   };
   struct Call {

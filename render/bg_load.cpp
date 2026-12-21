@@ -579,6 +579,7 @@ void LoadingDevice::Replay() {
       case kBuildScene: BuildScene(k.scene, r.instances.data() + k.at, k.size); break;
       case kSetScene: SetScene(static_cast<int>(k.a), {k.b}); break;
       case kSetSceneBuilt: SetScene(static_cast<int>(k.a), k.scene ? *k.scene : gfx::Structure{}); break;
+      case kSetShaderFeatures: SetShaderFeatures(k.a); break;
       case kDestroyBuffer: Destroy(gfx::Buffer{k.a}); break;
       case kDestroyTexture: Destroy(gfx::Texture{k.a}); break;
       case kDestroyPipeline: Destroy(gfx::Pipeline{k.a}); break;
