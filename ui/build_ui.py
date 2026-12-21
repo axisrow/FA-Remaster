@@ -43,10 +43,11 @@ with are not the ones it was compiled with (kept beside the objects, obj/flags.j
                                           from a shell it runs the same, but what it prints to the console (the
                                           usage, an unknown option, the log's echo) is not seen: read its --log.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, importlib.util, json, os, platform, shutil, subprocess, sys
+import argparse, concurrent.futures as cf, glob, hashlib, importlib.util, json, os, platform, shutil, subprocess, sys, time
 
 UI = os.path.abspath(os.path.dirname(__file__))
 ROOT = os.path.dirname(UI)
+ROOT_TOOLS = os.path.join(ROOT, "tools")
 _USE_APPLE_CLANG = False
 
 
@@ -246,7 +247,7 @@ def main():
         for f in sorted(glob.glob(os.path.join(ROOT, "render", "*.cpp"))):
             base = os.path.basename(f)
             win_only = ("window_win32.cpp", "load_test.cpp", "recover_test.cpp", "views_test.cpp")
-            if base != "main.cpp" and (windows or base not in win_only):
+            if base != "main.cpp" and (windows or (base not in win_only if macos else base != "window_win32.cpp")):
                 add(f, ["-std=c++20", "-w", "-I", os.path.join(ROOT, "src")] + lua_inc + zlib_inc, True)
         if macos:
             metal_mm = os.path.join(ROOT, "render", "gfx_metal.mm")
@@ -370,6 +371,9 @@ def main():
                 link += subprocess.run(["pkg-config", "--libs", "sdl3"], capture_output=True, text=True, check=True).stdout.split()
             except (OSError, subprocess.CalledProcessError):
                 link += ["-lSDL3"]
+        if not windows and "macos" not in str(target) and sys.platform != "darwin":
+            # (Linux: libSDL3.so.0 and, by dlopen, libdxcompiler.so are found beside the program, without LD_LIBRARY_PATH)
+            link.append("-Wl,-rpath,$ORIGIN")
     if macos:
         if (windows or sdl) and os.path.exists(os.path.join(ROOT, "render", "gfx_metal.mm")):
             try:
@@ -396,7 +400,7 @@ def main():
     if r.returncode != 0:
         sys.exit("build_ui: link failed\n" + r.stderr)
     if windows:  # (a saved game loads after the PC was started again: tools/fixed_base.py)
-        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        sys.path.insert(0, ROOT_TOOLS)
         from fixed_base import fix_base
         fix_base(exe)
     if windows and sdl and a.sdl_lib:  # (the test build's SDL3.dll beside it)
@@ -413,6 +417,18 @@ def main():
             shutil.copy(have, dxc)
         if not os.path.exists(dxc):
             print("build_ui: WARNING: no dxcompiler.dll beside " + exe + ": put one there before a map is opened")
+    # M28's variant as the game runs it: a copy with its named constants written as their values (tools/lean_mod.py, the
+    # same game, its scripts faster), in <out>/mods, where the program looks before the source tree (ui/app/main.cpp).
+    if ROOT_TOOLS not in sys.path:
+        sys.path.insert(0, ROOT_TOOLS)
+    from lean_mod import LeanError, NOTE, refresh
+    looked = time.time()  # (before the copy is made: a source file saved meanwhile is newer than it)
+    try:
+        if refresh(os.path.join(ROOT, "mods", "m28-variant"), os.path.join(a.out, "mods", "m28-variant")):
+            print("build_ui: wrote the lean copy of mods/m28-variant")
+        os.utime(os.path.join(a.out, "mods", "m28-variant", NOTE), (looked, looked))  # (main.cpp OlderThanItsSource goes by it)
+    except LeanError as e:  # (an old copy would play the old AI without a word)
+        sys.exit(f"build_ui: {exe} is built, but {e}")
     print("build_ui: built " + exe)
 
 

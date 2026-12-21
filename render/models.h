@@ -297,6 +297,9 @@ class ModelCache {
   // Reads ahead, on the worker threads, the files of these units' models that are not made yet (their
   // meshes and textures, the remastered ones too), so that making them after takes no reading.
   void Prefetch(const std::vector<std::string>& unitIds);
+  // [freshkinds] Unit, its files read side by side first where its model is not made yet (the frames' thread): for a kind met
+  // outside what World::ReadFreshKinds asks for (one the army does not see, with an effect on it).
+  const Model* UnitTogether(const std::string& blueprintId);
   // The same for blueprint files (a map's props: "/env/evergreen/props/rocks/rock01_prop.bp").
   void PrefetchBlueprints(const std::vector<std::string>& blueprintPaths);
   // [hitches] The next tier made ahead: a unit kind that has just appeared (`unitId`) whose blueprint names what it
@@ -337,7 +340,9 @@ class ModelCache {
   // MountRemasters), at the shell blueprint's scale. nullptr where it made none for that unit: the shell's usual model then.
   const Model* ShotByUnit(const std::string& blueprintPath, const std::string& unit);
   // [byunit] The same folder's version of an emitter or trail a shell makes (`effect`, the path the script names), as a path
-  // to read ("/remastered/projectiles/<id>/by_unit/<unit>/<file>"); "" where there is none.
+  // to read ("/remastered/projectiles/<id>/by_unit/<unit>/<file>"); "" where there is none. Asked for what it makes in flight and
+  // [hitown] for its hit (FrameEffectEvent::shot), so one shell and one unit choose together; two shells of one unit, and one
+  // shell of two units, may each have their own version of one emitter.
   std::string ShotEffectByUnit(const std::string& blueprintPath, const std::string& effect, const std::string& unit);
   // [unitfx] An emitter as one unit has it (`unit`, its blueprint id; `effect`, the path the script names), in the
   // remastered look: the visuals track's file of the same name in a folder by_unit/<unit> beside where the emitter

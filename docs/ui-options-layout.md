@@ -24,7 +24,7 @@ textures (read-only, Steam `textures.scd`), `ui/data/lua/palette.lua`, `ui/user/
 
 | Tab | FAF's own rows | Ours | Rows in all |
 |---|---|---|---|
-| Gameplay | FAF's (with FAF's headers) | 1: Simulation Order for New Games | +1 |
+| Gameplay | FAF's (with FAF's headers) | 2: Simulation Order for New Games, Big Groups in New Games | +2 |
 | Interface | FAF's (with FAF's headers) | 4: Colour Vision, Path Preview, Score Screen Extras, Key Bindings "Import from FAF..." (a `button`) | +4 |
 | **Video** | **12** (15, minus Shadow Resolution, Shadow render distance and Render Sky, which we take out) | **42** | **54** |
 | Sound | FAF's | none | |
@@ -43,7 +43,7 @@ The 42 Video options (type, default; "preset" = one of the 30 keys `remasterPres
 | 2 | Low Latency | remaster_low_latency | toggle | On | no |
 | 3 | Remastered Preset | remaster_preset | toggle (6) | Ultra | (the preset) |
 | 4 | Look | remaster_look | toggle | Remastered | yes |
-| 5 | Graphics API | remaster_graphics_api | toggle | Direct3D 12 | no |
+| 5 | Graphics API | remaster_graphics_api | toggle | Direct3D 12 (not on Windows: Vulkan, the one choice) | no |
 | 6 | Upscaling (FSR 1) | remaster_upscale | toggle (5) | Off | no |
 | 7 | Temporal Upscaling (FSR 3) | remaster_temporal_upscale | toggle | Off | no |
 | 8 | Atmosphere | remaster_atmosphere | toggle | On | yes |
@@ -243,7 +243,8 @@ Video tab: FAF's 12 rows as FAF has them, then
 ```
 
 Interface tab: FAF's rows, then header "FA REMASTERED" and our 4 rows as now. Gameplay: FAF's rows, then header
-"FA REMASTERED" and Simulation Order for New Games.
+"FA REMASTERED", Simulation Order for New Games and Big Groups in New Games (Set Off Together by default: Chris,
+2026-12-20).
 
 Why after Video and not at the end: picture options next to picture options; the tab positions all shift anyway
 with the narrower buttons. Tab title "Remastered" (as the preset and the Look call it); if the test of 4.3 finds the

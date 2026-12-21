@@ -6,6 +6,7 @@
 // StartGameUI() when a session starts). Script threads of this state are stepped once per frame:
 // WaitFrames is coroutine.yield.
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -530,6 +531,9 @@ void RegisterBasicBindings(lua_State* L);
 bool ExitRequested();
 // The host itself asks for the same end (ours: the graphics device lost for good, GameSession::ServeDevice).
 void RequestExit();
+// Not Windows: SIGTERM, SIGINT and SIGHUP ask for that same end (the loops stop after the frame); a second one, or
+// 15 s without the end, ends the program at once (SIGALRM's own action). Once, at start-up.
+void ExitOnSignals();
 // A script has asked to leave the running game (ExitGame: back to the front end) or to start it
 // over (RestartSession): 1 or 2, once, then 0 again. The host acts on it between two frames.
 int TakeSessionRequest();
@@ -710,6 +714,10 @@ int ScreenOfModeKey(const std::string& key, int ownAdapter);
 // part 4).
 void SetupPrimaryAdapterSettings(lua_State* L);
 void SetupSecondaryAdapterSettings(lua_State* L);
+// Whether this system has Direct3D 12 to draw with: Windows. Elsewhere the renderer draws with Vulkan whatever it is
+// asked (render/gfx.cpp Device::Create; on a Mac through MoltenVK), so the "Graphics API" option offers only that
+// (GitHub issue 27). MOHO64UI_NO_D3D12=1 (tests): as elsewhere, also on Windows.
+bool HasDirect3D12();
 // The program's own looks, each a player's choice in the game's Options menu (Remastered tab; Chris,
 // 2026-10-15: "The new looks will go into options menu for each player"). The options send them
 // as console commands (remaster_effects, remaster_effects_quality, remaster_tracers,
@@ -980,8 +988,8 @@ struct LookSettings {
   bool textureStreaming = true;
   int TextureStreamingSide() const { return textureStreaming ? 512 : 0; }  // (the renderer's side: 512 Chris's default)
   // "Graphics API" (Chris, 2026-10-15): Vulkan in place of Direct3D 12, the default; taken when a
-  // picture is made (WorldPicture::SetVulkan before Open).
-  bool vulkan = false;
+  // picture is made (WorldPicture::SetVulkan before Open). Always true where there is no Direct3D 12.
+  bool vulkan = !HasDirect3D12();
   // "Look" (Chris's rule: every new look is a player's option, the original's way included): the
   // renderer's original look of lighting, sky, water, ground shading, unit shaders, glow and the
   // build look all together (World::look, the viewer's key L), at once; the other looks stay apart.

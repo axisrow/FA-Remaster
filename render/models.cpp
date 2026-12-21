@@ -1114,7 +1114,11 @@ std::string ModelCache::ShotEffectByUnit(const std::string& blueprintPath, const
     there = byUnitFiles_.emplace(file, vfs_->Exists(file)).first;
     if (there->second) printf("render: %s drawn %s's way (by_unit)\n", file.c_str(), Lower(unit).c_str());
   }
-  return there->second ? file : std::string();
+  if (there->second) return file;
+  // ([hitown] an alias: the stock file's version, as EmitterByUnit below; hits name several)
+  for (const auto& [alias, stock] : moho::EffectAliases())
+    if (alias == named) return ShotEffectByUnit(blueprintPath, stock, unit);
+  return std::string();
 }
 
 std::string ModelCache::EmitterByUnit(const std::string& effect, const std::string& unit) {  // [unitfx] (models.h)
@@ -1332,6 +1336,11 @@ std::vector<std::string> ModelCache::UnitFiles(const std::string& unitId) {
     for (const char* kind : {"albedo", "normal", "spec", "ao"}) files.push_back("/mods/labvisuals/textures/" + id + "/" + id + "_lab_" + kind + ".dds");
   }
   return files;
+}
+
+const Model* ModelCache::UnitTogether(const std::string& blueprintId) {  // [freshkinds]
+  if (!UnitMade(blueprintId)) Prefetch({blueprintId});
+  return Unit(blueprintId);
 }
 
 bool ModelCache::UnitMade(const std::string& unitId) {

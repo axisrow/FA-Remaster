@@ -5,6 +5,11 @@
 -- seen: nothing in the simulation depends on them. Chris, 2026-10-15: "The new looks will go
 -- into options menu for each player"; 2026-11-08, the menu grown big: their own tab, in sections
 -- (docs/ui-options-layout.md; the tab buttons narrowed for five: ui/data/hook/lua/ui/dialogs/options.lua).
+
+-- Whether this system has Direct3D 12 (Windows; asked while this file loads, so an older program without the function
+-- keeps its whole menu, as it was)
+local direct3d12 = not rawget(_G, 'moho64ui_HasDirect3D12') or moho64ui_HasDirect3D12()
+
 local function Look(command)
     return function(key, value, startup)
         ConExecute(command .. " " .. tostring(value))
@@ -285,16 +290,21 @@ local looks = {
         },
     },
     {
-        -- (Chris, 2026-10-15: a choice, Direct3D 12 by default; from the next map loaded)
+        -- (Chris, 2026-10-15: a choice, Direct3D 12 by default; from the next map loaded. Direct3D 12 is Windows'
+        -- alone: elsewhere Vulkan is the one state, greyed by the dialog, and the default; a profile's kept d3d12
+        -- counts as Vulkan there, keymap.cpp)
         title = "Graphics API",
         key = 'remaster_graphics_api',
-        tip = "Draws with Direct3D 12 or Vulkan. Applies from the next map loaded.",
+        tip = direct3d12 and "Draws with Direct3D 12 or Vulkan. Applies from the next map loaded."
+            or "Draws with Vulkan.",
         type = 'toggle',
-        default = 'd3d12',
+        default = direct3d12 and 'd3d12' or 'vulkan',
         set = Look("remaster_graphics_api"),
         custom = {
-            states = {
+            states = direct3d12 and {
                 { text = "Direct3D 12", key = 'd3d12' },
+                { text = "Vulkan", key = 'vulkan' },
+            } or {
                 { text = "Vulkan", key = 'vulkan' },
             },
         },
@@ -1643,6 +1653,21 @@ table.insert(options.gameplay.items, {
     custom = {
         states = {
             { text = "Remastered", key = 'parallel' },
+            { text = "Original", key = 'original' },
+        },
+    },
+})
+-- Big groups' paths in a new game that has no lobby (the lobby's own option "Big Groups" decides for a skirmish): set
+-- off together by default (Chris, 2026-12-20: "Yes, on by default"). Read at the launch as the one above.
+table.insert(options.gameplay.items, {
+    title = "Big Groups in New Games",
+    key = 'remaster_path_work',
+    tip = "How a big group sets off in a new campaign operation. Set Off Together: of a thousand units ordered to move, nearly all are on their way after one to four seconds; with many armies on the move at once the gain is smaller, and a move in formation is as before. Original: each army works out only a few paths at a time, so they start one after another over some twelve. A game from the skirmish lobby takes the lobby's own choice, a replay or a saved game the one it was made with.",
+    type = 'toggle',
+    default = 'fast',
+    custom = {
+        states = {
+            { text = "Set Off Together", key = 'fast' },
             { text = "Original", key = 'original' },
         },
     },
