@@ -462,8 +462,10 @@ that change nothing on Windows and Linux.
 - `render/air.cpp`: the request's reordering of the gathering of the air's light, with his night fog inside it.
 - `render/lighting.h` and `render/terrain.cpp`: of the request's changes only what is inert elsewhere — the flag of
   the ray queries, an early return, a `[branch]`. Left out: the request's other hash of the sun's shadow (other
-  rotations on every system), and in the glowing stratum and the wet band of the shore its threshold, its reordering
-  and its limit (other values than his, where his layer cut now does the same his way).
+  rotations on every system), the hoist of `SmallLightsTraced`'s picks' offset into the choosing branch (his light
+  groups rewrote that branch's body; the hoist only saved a few operations a pixel, the picture the same), and in the
+  glowing stratum and the wet band of the shore its threshold, its reordering and its limit (other values than his,
+  where his layer cut now does the same his way).
 
 The proof that nothing of his was lost and nothing of this fork's stayed stale: the merged tree against his tip
 differs in the same 44 files in which this main had differed from his last tip, and outside those five by the same
