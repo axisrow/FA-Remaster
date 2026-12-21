@@ -393,7 +393,8 @@ requests: the content in one commit of this fork, his commits not in its history
 the shaders as MSL 3.1, made from the HLSL by DXC and SPIRV-Cross), its changes to the renderer (the shared shaders of
 water, ocean, decals and air, the choice of the backend in `render/gfx.cpp`, `WorldPicture`'s Metal path, the window's
 `CAMetalLayer` handed over in `ui/app/game_session.cpp`) and the rules of `ui/build_ui.py`. Applied to this fork's main
-with three-way merging, 29 files took them without a conflict. With those rules the Mac build takes
+with three-way merging, 29 files took them without a conflict. (The sixth sync, below, took three of the request's
+changes to the shaders out again.) With those rules the Mac build takes
 `render/load_test.cpp`, `recover_test.cpp` and `views_test.cpp` out as well (`ui/build_ui.py`'s `win_only`): they are
 the Windows viewer's check entry points, and on `main` they only ever compiled on a Mac as `_WIN32`-guarded stubs.
 
@@ -435,6 +436,64 @@ system's), not in `~/.cache/fa-remaster-shaders` as the build without Metal had.
 
 A run that saves is to let the program start itself again, as it does (`MOHO64_MACOS_ONCE_MORE` not set beforehand):
 with the variable set the process stands shifted and saving is refused, as above.
+
+## The sixth sync, 21 to 22 December 2026
+
+The parent's main at `08f3c3e2`: 129 commits since his `7d6764e3`, the last tip this fork had taken. A port to Linux
+(thread placement, a build, the sounds, reports, saves at a fixed address); the simulation's memory made smaller
+(`70169ff6`: a Lua value takes 8 bytes instead of 16, a table's entry 20 instead of 32, and a saved game is a copy of
+that memory); "Big Groups: set off together", the default of new games; a unit kind's files read side by side; movies
+read as they play; light groups and the ground's layer cut on by default; the smoke's edge fade; and his answer to
+this fork's issue 27, the Graphics API row offering Vulkan alone where there is no Direct3D 12.
+
+**How it was merged.** In a working tree of its own, `git merge` of his tip into this main (the merge base is his
+`7d6764e3`, the fifth sync having gone into `main` as a merge commit): five files conflicted, all five files that the
+Metal request had changed — `render/air.cpp`, `render/lighting.h`, `render/terrain.cpp`, `src/core/placement.cpp`,
+`ui/build_ui.py` — against his light groups in the shaders, his thread placement on Linux and his Linux build. Each was
+taken as he has it, and this fork's changes were put back on it: his file whole, and of the request's changes those
+that change nothing on Windows and Linux.
+
+- `src/core/placement.cpp`: his structure (the simulation's thread asked for and released, on Windows and on Linux)
+  with the request's Apple branches beside it: the threads of the simulation put on Apple Silicon's fast cores by
+  their quality of service. A Mac has no core masks, and his check of the mask would keep a Mac from ever pinning, so
+  on Apple that check alone is let past.
+- `ui/build_ui.py`: his build for Linux and this fork's for a Mac (Apple clang, the Metal backend, SPIRV-Cross) side by
+  side. The three test files that a Mac leaves out are left out on a Mac alone now; on Linux he builds them.
+- `render/air.cpp`: the request's reordering of the gathering of the air's light, with his night fog inside it.
+- `render/lighting.h` and `render/terrain.cpp`: of the request's changes only what is inert elsewhere — the flag of
+  the ray queries, an early return, a `[branch]`. Left out: the request's other hash of the sun's shadow (other
+  rotations on every system), and in the glowing stratum and the wet band of the shore its threshold, its reordering
+  and its limit (other values than his, where his layer cut now does the same his way).
+
+The proof that nothing of his was lost and nothing of this fork's stayed stale: the merged tree against his tip
+differs in the same 44 files in which this main had differed from his last tip, and outside those five by the same
+counts of lines.
+
+**The Graphics API row on a Mac after his change.** His answer to issue 27 has a system without Direct3D 12 offer
+Vulkan alone, greyed. On a Mac Metal draws in its place, so this fork makes an exception by lines added to his: on
+Apple `HasDirect3D12()` answers true (`ui/maui/worldview.cpp`), so the row keeps two choices and the settings file
+carries them — Metal, the default (a kept `d3d12` counts as it), and Vulkan; the texts are this fork's block at the
+end of `ui/data/hook/lua/options/options.lua`, as before. His check `ui/tests/graphics_api.lua` has the Mac's
+expectations added beside his own and passes here on both backends (31 checks).
+
+**Read on 22 December 2026** on the build of the merge, the same Mac as above, on both backends, each run
+`TEST done: 0 failed`:
+
+- Both parts built: 129 objects of the simulation, 330 of the program.
+- Without a window: `--check-lua` (8,002 files); this fork's suite as it stands (its `game-save`, `game-load`,
+  `game-ingame` and `game-dialog` cases: 12, 31, 31 and 39 — its `screen-*` cases went with the fifth sync);
+  `lobby_slots.lua` (110); `saved_game.lua` (`save` 12, `load` 31, `ingame` 31, `dialog` 39, `blocked` 5); his
+  `graphics_api.lua` (31); the AI Commander mod's eight runs (116). No script error in any log but the known pair of
+  `dialog`.
+- A quick save written by a run on one backend was loaded by a run on the other (31 checks): a save does not depend on
+  the backend. Seen on the way: the same save loaded under another copy of the preferences passes its "the save loads"
+  and fails the checks of the screen (the camera, the groups, the panels stay as at a start), so two runs that save and
+  load are to use one copy.
+- In a window, silent, ended by their timers: the menu on both backends, `closed in order`; the game's own photo of the
+  world alike on both; with Metal's validation layer on for a game, no error.
+
+Not checked at this sync: the builds of Windows and Linux (the build script's Linux lines are his, with this fork's
+Mac lines beside them, and were not run here); a map with snow on Metal; the world by eye in a window.
 
 ## Not working, or not checked
 

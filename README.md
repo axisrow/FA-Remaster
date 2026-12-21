@@ -28,8 +28,8 @@ simulation that uses more than one core. For solo play, with your own copy of th
 | **Playable now** | Skirmish against AI, the campaign, replays, mods, saving and loading |
 | **Same game as the original** | 16 test replays play out identically to their last beat, 22 high-level FAF games over their first 18 minutes |
 | **Remastered** | All UEF and nearly all Cybran units and buildings, Seton's Clutch, the first campaign mission's ground. The models are not released yet |
-| **In work** | Speed, our faster version of M28AI, the installer |
-| **Platform** | Windows. Linux and macOS work in parts, [details here](docs/details.md#platforms) |
+| **In work** | Speed, our faster version of M28AI, the installer, the Linux port |
+| **Platform** | Windows comes first. **A Linux port is underway**, a Mac version is planned. [Where they stand](docs/details.md#platforms) |
 
 The campaign has been finished by test scripts on every difficulty with every faction, but not yet played through by
 hand. So far the game has only been played on one, fast PC. Expect rough edges.
@@ -189,7 +189,7 @@ mod from the player's own mods folder. M28AI is licensed CC BY-NC-SA 4.0 (attrib
 share-alike). The engine is MIT; `mods/m28-variant/` is a modified version of M28AI by maudlin27
 (https://github.com/maudlin27/M28AI), under CC BY-NC-SA 4.0, non-commercial. It is a separate component
 with its own licence (M28's LICENSE, unchanged, is in that folder, and its README lists every change); it
-makes the same decisions as M28AI, only faster. No M28 code is in the engine or any other part of this
+plays as M28AI does, only faster, but for a few marked changes to its decisions. No M28 code is in the engine or any other part of this
 repository.
 
 Supreme Commander and Forged Alliance are trademarks of their owners.

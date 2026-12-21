@@ -201,6 +201,11 @@ class World {
   // [bobahead] (the zoomed-out view, 2026-12-13: some 130 ships' sums, 1.2 ms one after another) The bobs RideWaves will ask
   // for in this frame, worked out on the pool before anything asks (Ocean::BobsAhead): the units' of a kind drawn before.
   void RideAhead(const Frame& frame);
+  // [freshkinds] The model files of the unit kinds first seen in this frame, read side by side on the worker threads
+  // (ModelCache::Prefetch) before anything of the frame makes their models: by the effects first (Effects::Update: the
+  // building sites, what hangs on a unit); by AddFrame where the effects were not given these very units just before.
+  void ReadFreshKinds(const Frame& frame);
+  const void* freshKindsOf_ = nullptr;  // (the units it was last asked about, until AddFrame)
   std::vector<Ocean::BobAsk> rideAsks_;
   // [unitwork] (unit_work.cpp) The looks the units' loop (AddFrame) hands each unit to that keep a state of their own and
   // look at nobody else's: the deep tracks; the movement dust; what is on the water (ripples, spray, wakes, what floats);
@@ -566,6 +571,7 @@ class World {
   std::string ownPropsBeside;  // [rocks] (the open map's folder, where its overlay was read from it; "": not)
   GroundLift lift;
   void Raise(Frame* frame);
+  PadSeats padSeats;  // [gateseat] (frame.h; with the modern look and the remastered effects)
   void Raise(std::vector<FrameEffectEvent>* events) const;
   bool planetWeather = true;  // [planetair] its ash, crystal dust and aurora (a player's switch; false: none of them)
   PlanetLight planet;  // [planet] the light of the planet the map is on, under our sky (planet_light.h)
@@ -789,6 +795,10 @@ class World {
   // 2026-11-03.
   bool mistPatches = true;
   float mistClear = 0.5f;
+  // [nightfog] by night (as the moon's light comes in) how much less of the sky's light the mist's and the low fog's layer
+  // gives back in the air (Air::nightFog; 0: as by day, all of it). 0.8 by default: Chris, 2026-12-19, after the
+  // options picture (a fog bank over the night sea glowed as a bluish patch when zooming out). The viewer's --night-fog.
+  float nightFog = 0.8f;
   // [snowshade] (Chris, 2026-11-04: "in snowy conditions I feel like the snow lacks shadows", and "everything else is good its
   // just shadows on the snow a bit") Under a snowfall's overcast the clouds' shadow takes four fifths of the sun wherever a
   // heap of them lies (sunlight.h), so that the light on snow there was nearly all the sky's even grey light, and the white
@@ -900,6 +910,12 @@ class World {
   // map opened); modern look; off by default. `rayLightSize`: a light's own size as a share of its radius (its flash
   // is not shadowed by what lies inside that ball: the wreck a fire burns in), `rayBeamSize` a lamp's beam's.
   bool rayLightShadows = false;
+  // [cardfade] (particles.h, Particles::cardFade; viewer --card-fade) Modern look; on by default (Chris, 2026-12-20: "Yes to smoke
+  // edge fade on that looks good"); 0: the smoke's pictures as they were drawn.
+  float cardFade = 0.15f;
+  // [lightgroups] (Lights::groupShare while they are on; viewer --ray-light-groups) On by default since Chris saw the Summit's salvo
+  // with it (2026-12-20: "enable new switch for summit"); 0: a ray for each light chosen, as before.
+  float rayLightGroups = 0.15f;
   int rayLightRays = 4;
   float rayLightSize = 0.2f, rayBeamSize = 0.02f;
   // Rain and snow lit where they fall (weather.h): each drop or flake by the sun through its shadow and by the lamps
@@ -1152,6 +1168,10 @@ class World {
   // them. It changes the fine relief of the whole map (sand and scree paler and cleaner, less dark mottling): on by
   // default since the look was judged (2026-11-11); false (the viewer's --layer-normals-raw): as before.
   bool layerNormalsOwn = true;
+  // [layercut] With it: a remastered layer whose mask says none of it is not read at all (terrain.cpp, Ground: a mask's 128
+  // of 255 came out as a share of 0.4 %, so all eight layers were read at every pixel). Modern look. On by default (Chris,
+  // 2026-12-20, after the pictures side by side; 0.1-0.2 ms less at 4K on Seton's); off (the viewer's --layers-all): as before.
+  bool layersCut = true;
   // [plants] Plants that react (plants.h, `plantLife`; Chris, 2026-10-18): grass and the plants laid over where units drive,
   // rising again over seconds; bushes, ferns, saplings and the like bending under them and springing back; the grass, the
   // plants and the undergrowth burnt black, then brown and lower where explosions and fires were, growing back over
@@ -1448,6 +1468,11 @@ class World {
   // Seton's at 1080p from 720p it moves the picture further from today's at the screen's size and flickers
   // a third more where nothing moves (2026-10-16), so 0.
   float temporalMipBias = 0;
+  // [faraniso] (R3, the ground at 4K: Chris's "all three as options", 2026-12-18) the modern look: the ground's layers, the map's and
+  // the surround's, read with about this many anisotropic taps at most (0: the sampler's own 16). Where the ground is seen at a low
+  // angle (far off) the shorter of its two steps is made longer until the other is no more than this many times it: fewer taps, and
+  // that ground a little softer along its shorter side. Not the rock faces, which have steps of their own. Off unless chosen.
+  int groundAniso = 0;
   // [uplod] (Chris's test, 2026-11-09: "units seem to lack a lot of details ... Up close the details are there but it seems
   // like at normal view they lose that sharpness") With an upscaler at a share under 1 (FSR 1 or FSR 3) a model's level of
   // detail is chosen by its size in the WINDOW's pixels (View::lodPixels), as the comment at the choice always said ("its

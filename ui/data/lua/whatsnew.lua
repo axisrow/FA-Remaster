@@ -8,6 +8,13 @@
 local UIUtil = import("/lua/ui/uiutil.lua")
 
 Entries = {
+    { date = "2026-12-21", lines = {
+        "Fixed: a frame rate set in Options > Remastered > Frame Rate gave fewer frames than it said: 60 gave about 56, 120 about 106. Now it gives the number you choose.",
+    } },
+    { date = "2026-12-20", lines = {
+        "Big groups set off together in new games: a thousand units ordered to move are all on their way after about four seconds instead of twelve (less of a gain with many armies on the move at once). For the original's way choose Original under Big Groups in the skirmish lobby, and for missions in Options > Gameplay > Big Groups in New Games.",
+        "The lobby's Mods button and Launch Game answer a little quicker.",
+    } },
     { date = "2026-12-18", lines = {
         "New option, Snow Bake (Options > Remastered, under Ground & Weather; on): snow maps draw their ground a little faster, with the same picture. Turn it off to compare.",
         "The main menu now plays the battle over Seton's Clutch as a film: it shows at once and is light on the graphics card. The live flight is still there: Options > Interface > Menu Background.",

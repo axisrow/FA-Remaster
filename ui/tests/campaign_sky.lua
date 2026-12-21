@@ -65,8 +65,15 @@ if not rawget(_G, "SessionIsActive") or not SessionIsActive() then
             panel.switch:SetCheck(case ~= "off")
             check("the switch", Sky.Chosen().on, case ~= "off")
             check("the lists go off with it", panel.combos.RemasterWeather:IsDisabled(), case == "off")
-            if case == "on" then return Finish() end
+            if case == "on" then
+                import('/lua/user/prefs.lua').SetOption('remaster_path_work', 'fast')  -- (for the replay of the case "old")
+                return Finish()
+            end
         end
+        -- (Options > Gameplay's "Big Groups in New Games", written by the launch: ui/app/game_session.cpp LaunchSinglePlayer)
+        -- ("night" leaves it at its default, set off together; the others choose the original's way)
+        if case == "night" then check("big groups: the default, which the start stored", GetOptions('remaster_path_work'), 'fast')
+        else import('/lua/user/prefs.lua').SetOption('remaster_path_work', 'original') end
         WaitSeconds(0.5)
         SetPreference(failedKey, failed)
         launch.OnClick(launch)
@@ -75,6 +82,8 @@ else
     ForkThread(function()
         if case == "old" then
             check("a replay without the options", Says(SessionGetScenarioInfo().Options), "nil nil nil")
+            check("big groups set off together is chosen for new games", GetOptions('remaster_path_work'), 'fast')
+            check("and not added to a replay made without it", SessionGetScenarioInfo().Options.RemasterPathWork, nil)
             WaitSeconds(4)
             return Finish()
         end
@@ -82,10 +91,13 @@ else
         local again = GetPreference(restartKey)
         check("the game's options" .. (again and " after a restart" or ""), Says(SessionGetScenarioInfo().Options),
             case == "off" and "map still snow" or "night still snow")
+        check("big groups" .. (again and " after a restart" or ""), SessionGetScenarioInfo().Options.RemasterPathWork,
+            case == "night" and 'fast' or nil)
         WaitSeconds(4)
         if case == "night" and not again then
             SetPreference(failedKey, failed)
             SetPreference(restartKey, true)
+            import('/lua/user/prefs.lua').SetOption('remaster_path_work', 'original')  -- (the restart keeps the game's own)
             return RestartSession()
         end
         SetPreference(restartKey, nil)

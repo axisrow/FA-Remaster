@@ -427,6 +427,25 @@ class WorldPicture {
   // kept until the next map even when turned off. Off: per pixel, as before. May be set at any time (the bake made when first
   // wanted; turned on mid-snow, its small compute pass may be made then, once). A player's option.
   void SetSnowBake(bool on);
+  // [cardfade] Smoke that is cut off along a straight line at the sides of its picture (some of the original's is) fades out there
+  // (World::cardFade, 0.15 of the card at each side): ON at first (Chris, 2026-12-20). The modern look only. Off: as the pictures
+  // were drawn. May be set at any time; turned on in the middle of a game, the next frame looks once at each smoke texture in use
+  // (a file of at most 512 KB each). A player's option, if one is wanted.
+  void SetSmokeEdgeFade(bool on);
+  // [lightgroups] With ray tracing: the lights of one muzzle or salvo, close together, share one shadow ray (World::rayLightGroups,
+  // 0.15), so that a battleship's salvo no longer leaves a speckle of dots beside its guns; a faint second shadow may go with it: ON at
+  // first (Chris, 2026-12-20). Without ray tracing it changes nothing. Off: as before. May be set at any time. A player's option, if
+  // one is wanted.
+  void SetLightGroups(bool on);
+  // [layercut] The remastered ground reads only the layers that are there (World::layersCut): ON at first (Chris, 2026-12-20; 0.1-0.2 ms
+  // less at 4K on Seton's, nearly every pixel within 2 of 255). The modern look only. Off: every layer read, as before. May be set at
+  // any time. No player needs a switch; it is there to compare.
+  void SetGroundLayersCut(bool on);
+  // [faraniso] The remastered ground's textures read with about this many samples at most along the line of sight (World::groundAniso):
+  // 0 (at first) the most, 16. 4, on an RTX 4090 at 4K (2026-12-21): the ground's pass 2.40 -> 2.27 ms in a low view, 0.02-0.05 ms
+  // less in the usual ones (with FSR 3 at 0.59: 0.05 and nothing), the picture the same but for some 200 of 8.3 million pixels. So
+  // little that it is worth a player's option only if a weak card shows more. The modern look only. May be set at any time.
+  void SetGroundAnisotropy(int taps);
   // [keepdefault] The particles kept on the card from frame to frame, only the newborn sent (Particles::keepOnCard): ON at
   // first (12-15: late in a big battle the frame's thread about 2 ms less, the card about 2.8 ms; the same picture). Off: all
   // that live sent each frame, as before. May be set at any time (the next frame gathers the other way).

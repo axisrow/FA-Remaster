@@ -27,7 +27,7 @@ struct AirConstants {
   float lastEye[4];    // xyz: last frame's eye; w: last frame's log(farthest / nearest)
   float light[4];      // x the sun's forward scattering, y the lamps', z the sun's light in the air, w the sky's
   float lastRange[4];  // x last frame's nearest distance; y the height the haze and dust thin above; z 1 / their scale height; w the share of a lamp's glow to all sides the air takes
-  float points[4];     // x the other small lights' (flashes, glows) light in the air; z [airsteady] 1: each cell from its own start, the sky's light by the cell's thickness (Air::steady)
+  float points[4];     // x the other small lights' (flashes, glows) light in the air; z [airsteady] 1: each cell from its own start, the sky's light by the cell's thickness (Air::steady); w [nightfog] Air::nightFog
   float ground[4];     // (airfix) x the ground's height unit (0: no heights, nothing left out); y, z the map's width and height; w the water's level (-1e9: none)
 };
 
@@ -108,6 +108,12 @@ float Thickness(float3 p, out float dust) {
     t += mist.x * exp(-max((p.y - mist.y) * mist.z, -1)) * banks;
   }
   return t;
+}
+
+// [nightfog] The mist's and the low fog's part of Thickness at `p` (Air::nightFog: by night it gives back less of the sky's light).
+float MistThickness(float3 p) {
+  [branch] if (mist.x <= 0) return 0;
+  return mist.x * exp(-max((p.y - mist.y) * mist.z, -1)) * MistBanks(p.xz, CellWidth(length(p - cameraPosition)));
 }
 
 // The sun's shadow at a place in the air (one reading of the nearest map that holds it).
@@ -197,7 +203,7 @@ float SpreadPlace(float k, float o0, float o1, float u) {
   return c > 0 ? v : 1 - v;
 }
 struct SpreadCell {
-  float4 c, k, o0, o1, upTo;
+  float4 c, k, o0, o1, upTo, mean;
   float over0, over1, whole, thick;
 };
 SpreadCell PrepareSpread(float3 ray, float t0, float t1, bool meets) {
@@ -216,6 +222,7 @@ SpreadCell PrepareSpread(float3 ray, float t0, float t1, bool meets) {
   float4 mean = sc.c * float4(SpreadMean(sc.k.x, sc.o0.x, sc.o1.x), SpreadMean(sc.k.y, sc.o0.y, sc.o1.y), SpreadMean(sc.k.z, sc.o0.z, sc.o1.z), SpreadMean(sc.k.w, sc.o0.w, sc.o1.w));
   sc.whole = mean.x + mean.y + mean.z + mean.w;
   sc.thick = mean.x + mean.y + mean.z + mean.w * 0.5;  // (the low haze loses half as much as it scatters)
+  sc.mean = mean;
   sc.upTo = sc.whole > 0 ? float4(mean.x, mean.x + mean.y, mean.x + mean.y + mean.z, sc.whole) / sc.whole : 0;
   return sc;
 }
@@ -242,6 +249,7 @@ float4 GatherSpread(float3 ray, float t0, float t1, SpreadCell sc, float3 skyLig
   // not the drawn place's share of it: by the place it was whole or half (the low haze under the clouds scatters half)
   // as the frame's place fell into one haze or another, in every cell at once, and the high view pulsed under clouds
   float skyThin = airPoints.z > 0.5 ? sc.thick / sc.whole : thin;
+  [branch] if (airPoints.w > 0) skyThin = max(skyThin - airPoints.w * (airPoints.z > 0.5 ? sc.mean.y / sc.whole : share.y), 0);  // [nightfog]
   float3 scattered = sun + skyLight * skyThin + beams * (thin + dust * max(airRange.w - 1, 0)) +
                      points * (thin + dust * max(airPoints.x - 1, 0));
   return float4(scattered * sc.whole, sc.thick);
@@ -304,6 +312,7 @@ float4 GatherSpread(float3 ray, float t0, float t1, SpreadCell sc, float3 skyLig
       float3 beams = LampsInAir(p, ray, points);
       scattered = sun + skyLight * thick + beams * (thick + dust * max(airRange.w - 1, 0)) +
                   points * (thick + dust * max(airPoints.x - 1, 0));
+      [branch] if (airPoints.w > 0) scattered -= SkyInAir() * (modern.y * airLight.w) * min(airPoints.w * MistThickness(p), thick);  // [nightfog]
     }
 #else
     [branch] if (thick > 0) {
@@ -313,6 +322,7 @@ float4 GatherSpread(float3 ray, float t0, float t1, SpreadCell sc, float3 skyLig
       float3 beams = LampsInAir(p, ray, points);
       scattered = (sun * airLight.z + skyLight) * thick + beams * (thick + dust * max(airRange.w - 1, 0)) +
                   points * (thick + dust * max(airPoints.x - 1, 0));
+      [branch] if (airPoints.w > 0) scattered -= SkyInAir() * (modern.y * airLight.w) * min(airPoints.w * MistThickness(p), thick);  // [nightfog]
     }
 #endif
     now += float4(scattered, thick);
@@ -517,6 +527,7 @@ void Air::Build(View* view, const Camera& camera, gfx::Texture sunShadows, gfx::
   k.cells[3] = std::max(haveLast_ ? (moving ? 2.0f : 1.0f) : 4.0f, most);
   if (haveLast_) k.ahead[3] = std::min(k.ahead[3], counted_ / (counted_ + (steady ? k.cells[3] : 1.0f)));
   k.points[2] = steady ? 1.0f : 0.0f;
+  k.points[3] = std::clamp(nightFog, 0.0f, 1.0f);  // [nightfog]
   k.cells[0] = static_cast<float>(width_);
   k.cells[1] = static_cast<float>(height_);
   k.cells[2] = static_cast<float>(depth_);

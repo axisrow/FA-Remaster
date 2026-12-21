@@ -292,7 +292,8 @@ bool Effects::AttachPoint(const Frame& frame, uint32_t entity, int bone, Vec3* p
     const std::string& blueprint = (*frame.blueprints)[unit->blueprint];
     auto loadModel = [&] {
       if (model) return;
-      model = blueprint.empty() ? nullptr : models_->Unit(blueprint);
+      // ([freshkinds] on a worker, StepOnPool, only models made already are asked for)
+      model = blueprint.empty() ? nullptr : slotsHere_ ? models_->Unit(blueprint) : models_->UnitTogether(blueprint);
       if (remembered) *remembered = model;
     };
     if (drawnMoves && drawnAt) {  // [whitecaps] (where the picture draws it: a ship riding the lifted waves)
@@ -377,7 +378,7 @@ float Effects::DyingWidth(const FrameEffectEvent& event, const Frame& frame) {
   if (event.entity == kNone || !frame.blueprints) return 0;
   auto unit = std::lower_bound(frame.units.begin(), frame.units.end(), event.entity, [](const FrameUnit& u, uint32_t id) { return u.id < id; });
   if (unit == frame.units.end() || unit->id != event.entity || !unit->dead || unit->blueprint >= frame.blueprints->size()) return 0;
-  const Model* model = models_->Unit((*frame.blueprints)[unit->blueprint]);
+  const Model* model = models_->UnitTogether((*frame.blueprints)[unit->blueprint]);  // [freshkinds]
   if (!model || !model->ok) return 0;
   const Vec3 size = (model->boundsMax - model->boundsMin) * model->scale;
   return 0.5f * std::max(size.x, size.z);
@@ -631,7 +632,7 @@ void Effects::Apply(const FrameEffectEvent& event, const Frame& frame) {
     e.faction = FactionOf(event, frame);
     // [byunit] a shell's trail or emitter as the unit that fired it has it, where the visuals track made one (the Pillar's
     // wider Gauss trails: ModelCache::ShotEffectByUnit)
-    if (event.entity != kNone && frame.blueprints)
+    if (event.entity != kNone && frame.blueprints) {
       if (auto shot = projectileAt_.find(event.entity); shot != projectileAt_.end()) {
         const FrameProjectile& p = frame.projectiles[shot->second];
         if (p.launcher && p.launcher < frame.blueprints->size() && p.blueprint < frame.blueprints->size()) {
@@ -644,7 +645,13 @@ void Effects::Apply(const FrameEffectEvent& event, const Frame& frame) {
           }
           if (!own.empty()) e.blueprint = std::move(own);
         }
+      } else if (event.shot && event.shotBy && event.shot < frame.blueprints->size() && event.shotBy < frame.blueprints->size()) {
+        // [hitown] a shell in no list any more: what its hit makes, from the same folder. Only from there, not from the
+        // unit's own folder ([unitfx]): that one holds its death's pieces, larger, and hits play several of the same names.
+        std::string own = models_->ShotEffectByUnit((*frame.blueprints)[event.shot], event.blueprint, (*frame.blueprints)[event.shotBy]);
+        if (!own.empty()) e.blueprint = std::move(own);
       }
+    }
     // [unitfx] an emitter made on or at a unit as that unit has it, where the visuals track made one (ModelCache::
     // EmitterByUnit): the pieces every unit's death plays, larger for an experimental, its script untouched. Before
     // the faction's own version of the same name.
@@ -674,6 +681,9 @@ void Effects::Apply(const FrameEffectEvent& event, const Frame& frame) {
              (p.launcher && p.launcher < frame.blueprints->size() ? (*frame.blueprints)[p.launcher] : std::string("no unit"));
       } else if (entityAt_.count(event.entity)) {
         on = "a script's entity";
+      } else if (event.shot && event.shot < frame.blueprints->size()) {  // [hitown]
+        on = "gone projectile " + (*frame.blueprints)[event.shot] + " of " +
+             (event.shotBy && event.shotBy < frame.blueprints->size() ? (*frame.blueprints)[event.shotBy] : std::string("no unit"));
       } else {
         on = "something in no list";
       }
@@ -1345,6 +1355,7 @@ void Effects::Update(double tick, const Frame& frame) {
   // [fxparts] (the optimisation pass, 2026-12-11) the work below in four parts for --timings, ended with the part it
   // began in: the frame's lookups, the events of these beats started, the kept effects moved, the shots' lights
   const char* outer = CpuTimes::Current();
+  if (readFreshKinds) readFreshKinds(frame);  // [freshkinds]
   if (drawnMoves && aheadOfDrawnAt) {  // [bobahead]
     CpuTimes::Part("ships' ride on the waves");
     aheadOfDrawnAt(frame);

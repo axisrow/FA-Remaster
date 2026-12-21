@@ -54,13 +54,15 @@ for _, option in import('/lua/ui/lobby/lobbyOptions.lua').globalOpts do
     options[option.key] = option
 end
 check("the game's own options are there", options.FogOfWar ~= nil and options.Victory ~= nil, true)
-for _, key in {'RemasterDayStart', 'RemasterDayLength', 'RemasterWeather', 'RemasterMapEdge', 'RemasterWatchAfterDefeat'} do
+for _, key in {'RemasterDayStart', 'RemasterDayLength', 'RemasterWeather', 'RemasterMapEdge', 'RemasterWatchAfterDefeat', 'RemasterPathWork'} do
     local option = options[key]
     local default = option and option.values[option.default]
     check("the option " .. key .. " is in the list with a default", default ~= nil, true)
 end
 check("Watch after Defeat is on unless chosen (Chris's pick), Off the original's way", options.RemasterWatchAfterDefeat.values[options.RemasterWatchAfterDefeat.default].key .. " " ..
     options.RemasterWatchAfterDefeat.values[2].key, 'on off')
+check("big groups set off together unless the original's way is chosen", options.RemasterPathWork.values[options.RemasterPathWork.default].key .. " " ..
+    options.RemasterPathWork.values[2].key, 'fast original')
 check("a game starts in the morning unless chosen (Chris, 2026-10-18)", options.RemasterDayStart.values[options.RemasterDayStart.default].key, 'morning')
 check("and the map's own light is the first choice", options.RemasterDayStart.values[1].key, 'map')
 check("a day takes twenty minutes unless chosen", options.RemasterDayLength.values[options.RemasterDayLength.default], '20')
@@ -147,8 +149,8 @@ do
     end
     check("every option in one tab only", table.concat(twice, " "), "")
     check("ours in Interface and Gameplay stayed there", tostring(seen.remaster_color_vision) .. " " .. tostring(seen.remaster_path_preview)
-        .. " " .. tostring(seen.remaster_score_extras) .. " " .. tostring(seen.remaster_import_faf_keys) .. " " .. tostring(seen.remaster_sim_order),
-        "ui ui ui ui gameplay")
+        .. " " .. tostring(seen.remaster_score_extras) .. " " .. tostring(seen.remaster_import_faf_keys) .. " " .. tostring(seen.remaster_sim_order)
+        .. " " .. tostring(seen.remaster_path_work), "ui ui ui ui gameplay gameplay")
     local function headerAbove(tabKey, key)
         local h = nil
         for _, item in O.options[tabKey].items do
@@ -440,13 +442,15 @@ video.remaster_look.set('remaster_look', 'original', false)
 check("Look Original gives the renderer's original look", moho64ui_Looks().originalLook, true)
 video.remaster_look.set('remaster_look', 'remastered', false)
 check("and back", moho64ui_Looks().originalLook, false)
--- The graphics API: Direct3D 12 unless chosen (Chris's choice), or Vulkan
-check("the Remastered tab has Graphics API, Direct3D 12 unless chosen", video.remaster_graphics_api and video.remaster_graphics_api.default, 'd3d12')
-check("the pictures are drawn with Direct3D 12 at the start", moho64ui_Looks().vulkan, false)
+-- The graphics API: Direct3D 12 unless chosen (Chris's choice), or Vulkan; without Direct3D 12 (not Windows) always
+-- Vulkan. (Which of the two this system must be: ui/tests/graphics_api.lua, told by its case.)
+local d3d12 = moho64ui_HasDirect3D12()
+check("the Remastered tab has Graphics API, Direct3D 12 unless chosen", video.remaster_graphics_api and video.remaster_graphics_api.default, d3d12 and 'd3d12' or 'vulkan')
+check("the pictures are drawn with Direct3D 12 at the start", moho64ui_Looks().vulkan, not d3d12)
 video.remaster_graphics_api.set('remaster_graphics_api', 'vulkan', false)
 check("Vulkan chosen: the next picture is drawn with Vulkan", moho64ui_Looks().vulkan, true)
 video.remaster_graphics_api.set('remaster_graphics_api', 'd3d12', false)
-check("and back", moho64ui_Looks().vulkan, false)
+check("and back", moho64ui_Looks().vulkan, not d3d12)
 -- The frame rate: vertical sync unless chosen (Chris's choice), uncapped, or a cap
 check("the Remastered tab has Frame Rate, vertical sync unless chosen", video.remaster_frame_rate and video.remaster_frame_rate.default, 'vsync')
 do  -- (as the profile has it: the suite's template may have chosen another)

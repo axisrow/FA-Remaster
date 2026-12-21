@@ -23,6 +23,10 @@ local kNotCarried = {
     primary_adapter = true, secondary_adapter = true,
     remaster_first_start_check = true, remaster_first_start_advice = true, remaster_whatsnew_seen = true,
 }
+-- (the Graphics API is a choice on Windows alone: a file saved elsewhere does not say Vulkan, which would switch the
+-- Windows PC that loads it though the player never chose it)
+local direct3d12 = not rawget(_G, 'moho64ui_HasDirect3D12') or moho64ui_HasDirect3D12()  -- (an older program: Windows)
+if not direct3d12 then kNotCarried.remaster_graphics_api = true end
 
 local kTabs = { 'gameplay', 'ui', 'video', 'sound', 'remaster' }
 
@@ -138,7 +142,9 @@ function Sort(values, set)
     local take, counts = {}, { taken = 0, same = 0, unknown = 0, invalid = 0 }
     for key, value in values do
         local item = items[key]
-        if not item then
+        if key == 'remaster_graphics_api' and not direct3d12 then
+            counts.same = counts.same + 1  -- (a file from Windows: there is one choice here, and it is in use)
+        elseif not item then
             counts.unknown = counts.unknown + 1
         elseif not Fits(item, value) then
             counts.invalid = counts.invalid + 1
@@ -246,8 +252,11 @@ function Save()
     State.last, State.why = file or false, why or false
     LOG("FA Remastered: the settings file: " .. (file and ("saved, " .. count .. " options") or ("not saved (" .. tostring(why) .. ")")))
     if file then
-        return Box("Your settings are saved on your Desktop:", FileName(file),
-            "It holds " .. count .. " options as plain text. To use them on another PC, put this file on that PC's Desktop and choose Load from Desktop there. The screen's resolution and the key bindings are not in it.")
+        -- (the Desktop said as such; any other folder as it is: the home folder where the system names no Desktop)
+        local folder = string.gsub(file, "[/\\][^/\\]*$", "")
+        local onDesktop = string.find(string.lower(folder), "[/\\]desktop$") ~= nil
+        return Box(onDesktop and "Your settings are saved on your Desktop:" or "Your settings are saved:", FileName(file),
+            (onDesktop and "" or ("The file is in " .. folder .. ". ")) .. "It holds " .. count .. " options as plain text. To use them on another PC, put this file on that PC's Desktop and choose Load from Desktop there. The screen's resolution and the key bindings are not in it.")
     end
     return Box("The settings could not be saved:", "", tostring(why))
 end
@@ -297,11 +306,12 @@ end
 
 -- The settings files on the Desktop, newest first, to pick one from; none: a box that says where to put one.
 function Choose()
-    local files = moho64ui_SettingsFile("list") or {}
+    local files, place = moho64ui_SettingsFile("list")  -- (place: the folder looked in where the system names no Desktop)
+    files = files or {}
     State.files = files
     if table.getn(files) == 0 then
-        return Box("No settings file was found on your Desktop.", "",
-            "Save one with Save to Desktop, on this PC or another, and put the file (FA_Remastered_settings_....txt) on this PC's Desktop.")
+        return Box("No settings file was found " .. (place and "in " .. place .. "." or "on your Desktop."), "",
+            "Save one with Save to Desktop, on this PC or another, and put the file (FA_Remastered_settings_....txt) " .. (place and "into that folder." or "on this PC's Desktop."))
     end
     local rows = {}
     for i, file in files do
@@ -309,5 +319,5 @@ function Choose()
         local name = file.name
         table.insert(rows, { text = file.name .. "   (" .. file.when .. ")", onClick = function() Load(name) end })
     end
-    return Box("Load settings from your Desktop:", "", "Click a file. Nothing is kept until you press Apply or OK in the Options window.", rows)
+    return Box(place and "Load settings from " .. place .. ":" or "Load settings from your Desktop:", "", "Click a file. Nothing is kept until you press Apply or OK in the Options window.", rows)
 end

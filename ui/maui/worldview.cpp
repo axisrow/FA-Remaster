@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <limits>
@@ -4111,6 +4112,24 @@ void PostCameraShake(const float at[3], float radius, float maxAtMiddle, float m
 }
 void SetCameraShakeMult(float mult) { g_shakeMult = std::max(0.0f, mult); }
 float CameraShakeMult() { return g_shakeMult; }
+bool HasDirect3D12() {
+#ifdef _WIN32
+  // (MOHO64UI_NO_D3D12=1: the option as on Linux or a Mac, for the test that runs here)
+  static const bool has = [] {
+    const char* v = std::getenv("MOHO64UI_NO_D3D12");
+    return !(v && std::string(v) == "1");
+  }();
+  return has;
+#elif defined(__APPLE__)
+  // (This fork: a Mac has no Direct3D 12, but Metal draws in its place — the Graphics API row's other choice there,
+  // the Windows default key d3d12 kept in a profile counts as Metal, and the settings file carries the choice. For
+  // this option's logic the Mac is as Windows: two choices, the native one the default. render/gfx.cpp Device::Create;
+  // ui/data/hook/lua/options/options.lua, this fork's block at its end.)
+  return true;
+#else
+  return false;
+#endif
+}
 LookSettings& Looks() {
   static LookSettings looks;
   return looks;

@@ -26,6 +26,7 @@
 #include "core/crash.h"
 #include "core/hostfs.h"
 #include "core/log.h"
+#include "core/placement.h"
 #include "core/record_file.h"
 #include "core/vfs.h"
 #include "core/workers.h"
@@ -2358,6 +2359,26 @@ bool GameSession::LaunchSinglePlayer(lua_State* L, int info, std::string* why) {
       if (order != "original") {
         lua_pushstring(L, "RemasterSimOrderVersion");
         lua_pushnumber(L, moho::Sim::kSimOrderVersion);  // (this engine's parallel order version)
+        lua_rawset(L, -3);
+      }
+    }
+    // Big groups' paths (the engine, 2026-12-20; docs/deviations.md 17): Options > Gameplay's "Big Groups in New
+    // Games", set off together unless the player chose the original's way (Chris, 2026-12-20: "Yes, on by default"): then
+    // nothing is written. A skirmish has the lobby's own option.
+    lua_getfield(L, -1, "RemasterPathWork");
+    const bool pathsGiven = !lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (!pathsGiven) {
+      bool fast = true;
+      lua_getglobal(L, "GetOptions");
+      if (lua_isfunction(L, -1)) {
+        lua_pushstring(L, "remaster_path_work");
+        if (lua_pcall(L, 1, 1, 0) == 0 && lua_type(L, -1) == LUA_TSTRING) fast = std::string(lua_tostring(L, -1)) != "original";
+      }
+      lua_pop(L, 1);
+      if (fast) {
+        lua_pushstring(L, "RemasterPathWork");
+        lua_pushstring(L, "fast");
         lua_rawset(L, -3);
       }
     }
@@ -5936,6 +5957,10 @@ bool GameSession::RunDueBeats(bool catchingUp) {
   // took: it is done when the picture's moment reaches it (the moment may then lie a little
   // before the beats run: due_ below 0).
   const bool onThread = beatsOnThread && !catchingUp;
+  // (the beats of a jump run on the window's thread, and the first of them puts it on the big-cache processors
+  // (core/placement.h). It stays there on purpose: measured 2026-12-20 on a 9950X3D, a 4v4 replay after a jump, a frame
+  // takes 6.0-6.3 ms there and 8.1-8.9 with place::ReleaseThread after the jump, 22-23 and 25 ms half an hour into it, the
+  // beats' thread the same either way)
   const double startAt = onThread ? 0.1 - lead_ : 0.1;
   while (due_ >= startAt) {
     due_ -= 0.1;

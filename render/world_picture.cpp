@@ -29,6 +29,7 @@
 #include "sim_frames.h"
 #include "speed_test.h"
 #include "window.h"
+#include "window_show.h"
 #include "views.h"  // [views]
 #include "world.h"
 #include "cinematic.h"  // [lightproto] PutAstraAir
@@ -50,6 +51,10 @@ namespace render {
 // [snowswitch] the snow bake's texels a world unit when it is on (SetSnowBake; 2: what the 4K close-ups and the ground's
 // 0.5-0.6 ms were measured with on SETONS_R, 2026-12-18: a 2048x2048 bake there; terrain.cpp's SnowHollow sizes it by the map)
 static constexpr int kSnowBakeTexels = 2;
+// [cardfade] the share of a card at each side over which its smoke fades when that is on (SetSmokeEdgeFade; World::cardFade)
+static constexpr float kSmokeEdgeFade = 0.15f;
+// [lightgroups] the share of their reach within which small lights are one group when that is on (SetLightGroups; World::rayLightGroups)
+static constexpr float kLightGroupShare = 0.15f;
 
 // [surroundcam] The ground drawn past the map's edge at a place (WorldPicture::SurroundGround). The surround is read only
 // once its read-ahead has been taken (World::TakeSurroundAhead), because until then the thread reading it owns it, and
@@ -138,6 +143,10 @@ struct WorldPicture::Impl {
   bool wreckPoses = true;              // SetWreckPoses [wreckpose]
   bool strongWaterMirror = true;       // SetStrongWaterMirror [seamirror]
   bool snowBake = true;                // SetSnowBake [snowswitch]
+  bool smokeEdgeFade = true;                // SetSmokeEdgeFade [cardfade]
+  bool lightGroups = true;                // SetLightGroups [lightgroups]
+  bool layersCut = true;                // SetGroundLayersCut [layercut]
+  int groundAniso = 0;                  // SetGroundAnisotropy [faraniso]
   bool particlesKept = true;           // SetParticlesKept [keepdefault]
   bool remasteredEffects = true;       // SetRemasteredEffects
   float effectsQuality = 1;            // SetEffectsQuality
@@ -411,6 +420,10 @@ struct WorldPicture::Impl {
       bool wreckPoses = true;        // [wreckpose]
       bool strongWaterMirror = true;  // [seamirror]
       bool snowBake = true;           // [snowswitch]
+      bool smokeEdgeFade = true;           // [cardfade]
+      bool lightGroups = true;           // [lightgroups]
+      bool layersCut = true;           // [layercut]
+      int groundAniso = 0;             // [faraniso]
       bool particlesKept = true;      // [keepdefault]
       float effectsQuality = 1, upscale = 1, dayStart = -1;
       Lens lens;
@@ -647,12 +660,12 @@ bool WorldPicture::Impl::MakeDevice(std::string* error) {
     }
     dd.vsync = m.vsync;
   } else {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(MOHO64_VIEWER_SDL)
     if (!m.window) m.window = Window::Create("FA Remastered (world picture)", 640, 360, error, false, true);
     if (!m.window) return false;
-    dd.window = m.window->Handle();
+    ShowIn(*m.window, &dd);
 #else
-    // (an invisible window of its own is Windows' alone so far)
+    // (an invisible window of its own: on Windows, and in the viewer elsewhere; the game's program there has no such window)
     *error = "the world picture needs the host's window on this system (UseNativeWindow)";
     return false;
 #endif
@@ -1345,6 +1358,10 @@ void WorldPicture::Impl::AskWarm(Load& l) {
   s.wreckPoses = wreckPoses;  // [wreckpose]
   s.strongWaterMirror = strongWaterMirror;  // [seamirror]
   s.snowBake = snowBake;  // [snowswitch]
+  s.smokeEdgeFade = smokeEdgeFade;  // [cardfade]
+  s.lightGroups = lightGroups;  // [lightgroups]
+  s.layersCut = layersCut;  // [layercut]
+  s.groundAniso = groundAniso;  // [faraniso]
   s.particlesKept = particlesKept;  // [keepdefault]
   s.remasteredEffects = remasteredEffects;
   s.effectsQuality = effectsQuality;
@@ -1390,6 +1407,10 @@ void WorldPicture::Impl::WarmBehind(Load& l, bool withBeat) {
     w.wreckPoses = s.wreckPoses;  // [wreckpose]
     w.water.strongMirror = s.strongWaterMirror;  // [seamirror]
     w.terrain.snowBake = s.snowBake ? kSnowBakeTexels : 0;  // [snowswitch]
+    w.cardFade = s.smokeEdgeFade ? kSmokeEdgeFade : 0;  // [cardfade]
+    w.rayLightGroups = s.lightGroups ? kLightGroupShare : 0;  // [lightgroups]
+    w.layersCut = s.layersCut;  // [layercut]
+    w.groundAniso = s.groundAniso;  // [faraniso]
     w.particles.keepOnCard = s.particlesKept;  // [keepdefault]
     w.effectsLook = s.remasteredEffects ? World::EffectsLook::Remastered : World::EffectsLook::Original;
     w.effectsQuality = s.effectsQuality;
@@ -2127,6 +2148,10 @@ void WorldPicture::Impl::GiveSettings(World& w) const {
   w.wreckPoses = wreckPoses;  // [wreckpose]
   w.water.strongMirror = strongWaterMirror;  // [seamirror]
   w.terrain.snowBake = snowBake ? kSnowBakeTexels : 0;  // [snowswitch]
+  w.cardFade = smokeEdgeFade ? kSmokeEdgeFade : 0;  // [cardfade]
+  w.rayLightGroups = lightGroups ? kLightGroupShare : 0;  // [lightgroups]
+  w.layersCut = layersCut;  // [layercut]
+  w.groundAniso = groundAniso;  // [faraniso]
   w.particles.keepOnCard = particlesKept;  // [keepdefault]
   w.effectsLook = remasteredEffects ? World::EffectsLook::Remastered : World::EffectsLook::Original;
   w.effectsQuality = effectsQuality;
@@ -2329,6 +2354,10 @@ void WorldPicture::SetWrecksOnceSeen(bool on) { impl_->wrecksOnceSeen = on; }  /
 void WorldPicture::SetWreckPoses(bool on) { impl_->wreckPoses = on; }  // [wreckpose]
 void WorldPicture::SetStrongWaterMirror(bool on) { impl_->strongWaterMirror = on; }  // [seamirror]
 void WorldPicture::SetSnowBake(bool on) { impl_->snowBake = on; }  // [snowswitch]
+void WorldPicture::SetSmokeEdgeFade(bool on) { impl_->smokeEdgeFade = on; }  // [cardfade]
+void WorldPicture::SetLightGroups(bool on) { impl_->lightGroups = on; }  // [lightgroups]
+void WorldPicture::SetGroundLayersCut(bool on) { impl_->layersCut = on; }  // [layercut]
+void WorldPicture::SetGroundAnisotropy(int taps) { impl_->groundAniso = std::clamp(taps, 0, 16); }  // [faraniso]
 void WorldPicture::SetParticlesKept(bool on) { impl_->particlesKept = on; }  // [keepdefault]
 
 void WorldPicture::SetRemasteredEffects(bool on) { impl_->remasteredEffects = on; }

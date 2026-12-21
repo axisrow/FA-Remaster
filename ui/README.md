@@ -531,7 +531,8 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   tracers, day, weather, map edge and rich ground keep their own options. "Graphics API" in that tab
   (`remaster_graphics_api`, Chris, 2026-10-15): Direct3D 12 by default, or Vulkan
   (WorldPicture::SetVulkan before Open; the game's picture, the menu's and its background), from
-  the next map loaded. Bloom Render and Bloom Intensity (`ren_bloom`, `ren_BloomBlurKernelScale`)
+  the next map loaded. Direct3D 12 is Windows' alone: elsewhere the option shows Vulkan as its one choice, and a
+  profile's kept Direct3D 12 counts as Vulkan (`HasDirect3D12`, `ui/tests/graphics_api.lua`). Bloom Render and Bloom Intensity (`ren_bloom`, `ren_BloomBlurKernelScale`)
   drive the modern look's glow (World::bloom, bloomIntensity; 15, the game's default, is the look's
   own glow); Bloom Render is ON unless chosen (the renderer's advice; the game's default is off), and
   the Fidelity Presets turn it on at High and Ultra (the game's own turn it off at every level).
@@ -580,13 +581,15 @@ moho64ui --init <the game's init .lua> [--mods uids.txt] [--prefs <our preferenc
   remastered units' own files, one folder per unit (`render/remasters.h`), in games and in the
   menu's background. `--own <folder>`: this program's own files (`ui/data`); without it they are
   looked for beside the program (`data`) and in the source tree (`../ui/data`).
-- M28AI is our variant (the repository's `mods/m28-variant`: maudlin27's M28AI, CC BY-NC-SA 4.0, made faster with the
-  same decisions; its README): it is mounted at `/mods/m28-variant`, the original M28AI stays mounted for the replays
+- M28AI is our variant (the repository's `mods/m28-variant`: maudlin27's M28AI, CC BY-NC-SA 4.0, made faster, with
+  a rule or two of ours that a game's options name; its README): it is mounted at `/mods/m28-variant`, the original M28AI stays mounted for the replays
   of games played with it but is not selectable, and an active original M28 in the player's mods is taken as the
   variant (`ui/data/hook/lua/mods.lua`). A replay played back with `MOHO64_FINGERPRINT` set writes that file, line for
   line as the recorded game's `.fp` (`--replay-out`). `--m28 original`:
   the original, without the variant. `--our-mods <folder>`: the folder holding `m28-variant`; without it, `mods`
-  beside the program and `../mods` (the source tree). A game in a window runs its simulation on eight threads, or
+  beside the program and `../mods` (the source tree). The one beside the program is a copy a build makes
+  (`tools/lean_mod.py`: the same game, its scripts faster); where the source folder has changed since, the source is
+  played and the log says so. A game in a window runs its simulation on eight threads, or
   the machine's own number where it has fewer. Where the L3 caches differ in size, its main thread runs on the
   processors of the largest, the others too if that one serves eight cores or more. `MOHO64_THREADS` sets the count,
   `MOHO64_PLACE` the place (`src/core/placement.h`); runs without a window keep 1 thread.

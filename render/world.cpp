@@ -246,6 +246,7 @@ bool World::Open(const std::string& mapPath, const Options& options, std::string
     return !building && !u.dead && RideWaves(model, position, orientation, nullptr, nullptr, u.id);
   };
   effects.aheadOfDrawnAt = [this](const Frame& frame) { RideAhead(frame); };  // [bobahead]
+  effects.readFreshKinds = [this](const Frame& frame) { ReadFreshKinds(frame); };  // [freshkinds]
   effects.SetBuild(&build);
   effects.SetExhausts(&exhausts);  // (unitsfx)
   tracks.deep = &trackField;  // (deep tracks: the prints go there while they are on)
@@ -670,6 +671,7 @@ void World::RestartGame() {
   lift.Reset();  // [lift]
   levelled_.clear();
   stances_.clear();
+  padSeats.Forget();  // [gateseat]
   raysGround_ = false;
   // the props: the map's as opened, each listed in its square again (each square's group kept, filled anew); nothing made
   // in the game (wreckage), nothing taken away under a structure; the snow's raster of them made again when it is wanted
@@ -2062,6 +2064,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   const float hazeAmount = look == Look::Modern ? std::clamp(hazeMist, 0.0f, 2.0f) : 1.0f;
   air.amount = sunlight.amount = distantLand.hazeAmount = hazeAmount;
   particles.remastered = ribbons.remastered = decals.remastered = effectsLook == EffectsLook::Remastered;
+  particles.cardFade = look == Look::Modern ? cardFade : 0;  // [cardfade]
   effects.warpInColours = warpInColours && look == Look::Modern && effectsLook == EffectsLook::Remastered;  // [warpin]
   effects.keepLastingStale = effectsKeepLasting;  // [stalelast]
   effects.unitEmitters = unitEmitters;  // [unitfx]
@@ -2163,7 +2166,8 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   }
   if (!sidePicture && !photo && !extraView) {  // [views] (a view besides the first: the first's time between frames)
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    frameSeconds_ = lastFrameAt_ > 0 ? static_cast<float>(std::clamp(now - lastFrameAt_, 0.001, 0.25)) : 1 / 60.0f;
+    // ([steadyrun] steadyFrames: an automatic run's frames are a 60th of a second each, for what goes by a frame's time too)
+    frameSeconds_ = !steadyFrames && lastFrameAt_ > 0 ? static_cast<float>(std::clamp(now - lastFrameAt_, 0.001, 0.25)) : 1 / 60.0f;
     lastFrameAt_ = now;
   }
   // [cloudkeep] what is kept of the frames before, by the time a frame took where it is shorter than a 60th of a second
@@ -2204,7 +2208,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   c.inspect[0] = static_cast<float>(inspect);
   c.groundLook[0] = puddleSunSoft ? 1.0f : 0.0f;    // [puddlesun]
   c.groundLook[1] = groundMattEye ? 1.0f : 0.0f;    // [matteye]
-  c.groundLook[2] = layerNormalsOwn ? 1.0f : 0.0f;  // [layernormals]
+  c.groundLook[2] = !layerNormalsOwn ? 0.0f : layersCut && look == Look::Modern ? 2.0f : 1.0f;  // [layernormals] [layercut]
   c.groundLook[3] = groundMatt && surroundMatt ? 1.0f : 0.0f;  // [surmatt]
   std::fill(std::begin(c.snowShade), std::end(c.snowShade), 0.0f);  // [snowshade] (set with the weather, below)
   std::fill(std::begin(c.snowShadeMore), std::end(c.snowShadeMore), 0.0f);
@@ -2233,6 +2237,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   }
   // the small lights' shadows by rays (where the shaders were built for it)
   lightRaysNow_ = rayLightShadows && RayShadersOn() && look == Look::Modern && haveMap_ && !sidePicture && RaysReady();
+  lights.groupShare = lightRaysNow_ && rayLightRays <= 4 ? rayLightGroups : 0;  // [lightgroups]
   if (lightRaysNow_) {
     c.rayLights[0] = 1;
     c.rayLights[1] = static_cast<float>(std::max(rayLightRays, 1));
@@ -2261,6 +2266,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     c.temporal[0] = std::log2(static_cast<float>(sceneWidth) / static_cast<float>(width)) + temporalMipBias;
   else if (upscaleMipBias && sceneWidth < width)  // [upmip] (FSR 1: the textures read for the window's size too)
     c.temporal[0] = std::log2(static_cast<float>(sceneWidth) / static_cast<float>(width));
+  c.temporal[1] = groundAniso > 0 && look == Look::Modern ? static_cast<float>(groundAniso) : 0.0f;  // [faraniso] (the ground's taps at most)
   if (softShadows && look == Look::Modern) {  // (soft shadows: on, how the edges grow, how far casters are looked for, the widest edge)
     c.softShadows[0] = 1;
     c.softShadows[1] = sunSize;
@@ -2445,6 +2451,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
     } else {
       air.storm = 0;
     }
+    air.nightFog = std::clamp(nightFog, 0.0f, 1.0f) * skyLight.moonIn;  // [nightfog] (air.h)
     air.moonShare = starryNight ? 1 - 0.35f * skyLight.moonIn : 1.0f;  // [starry] (the moon's glow in the air softer; (dusk turn) as its light comes in)
     Vec3 bolt{0, 0, 0};
     if (flash > 0) {  // lightning: for a moment the clouds light everything (less to an eye opened for the night)
@@ -3094,7 +3101,7 @@ void World::Begin(const Camera& cam, int width, int height, float time, double c
   }
   for (const Ghost* gp : shown) {
     const Ghost& g = *gp;
-    const Model* model = models.Unit(g.blueprint);
+    const Model* model = models.UnitTogether(g.blueprint);  // [freshkinds] (the first time a building is about to be placed)
     if (!model->ok) continue;
     const Quat turn{0, std::sin(g.heading * 0.5f), 0, std::cos(g.heading * 0.5f)};
     // ([ghostfaint] a ghost over its finished building - a builder still has it queued, as the original shows it - drawn a
@@ -4104,6 +4111,7 @@ void World::Raise(std::vector<FrameEffectEvent>* events) const {
 }
 
 void World::Raise(Frame* frame) {
+  if (look == Look::Modern && effectsLook == EffectsLook::Remastered) padSeats.Apply(frame);  // [gateseat] (each host's frame passes here once)
   if (!lift.On()) return;
   for (FrameUnit& u : frame->units) {
     if (u.blueprint >= stances_.size()) stances_.resize(static_cast<size_t>(u.blueprint) + 1);
@@ -4771,8 +4779,26 @@ void World::WatchDeaths(const Frame& frame, const std::vector<Vec3>& armyColors)
     for (const KnownModel& k : unitModels_)
       if (k.known && k.model) debris.Warm(k.model);
   }
-  debris.Watch(frame, clock_, [this](const std::string& id) { return models.Unit(id); },
+  debris.Watch(frame, clock_, [this](const std::string& id) { return models.UnitTogether(id); },  // [freshkinds] (as in TakeSites)
                [&](uint32_t army) { return armyColors.empty() ? Vec3{0.6f, 0.6f, 0.6f} : armyColors[army % armyColors.size()]; }, &blasts);
+}
+
+// [freshkinds] (world.h; it was AddFrame's own, after the effects: a kind whose first sight was its building site had its files read
+// one after another by the effects, 200 ms in one frame for a battleship)
+void World::ReadFreshKinds(const Frame& frame) {
+  if (!frame.blueprints || frame.units.empty()) return;
+  freshKindsOf_ = frame.units.data();
+  CpuTimes::Part("units seen first: their files read ahead");
+  std::vector<std::string> fresh;
+  for (const FrameUnit& u : frame.units) {
+    if (!u.Seen() || u.blueprint >= frame.blueprints->size() || (u.blueprint < unitModels_.size() && unitModels_[u.blueprint].known)) continue;
+    if (OutsidePlayable(u.position[0], u.position[2])) continue;  // (AddFrame makes no model for it: it would be read again each frame)
+    const std::string& id = (*frame.blueprints)[u.blueprint];
+    if (!id.empty() && std::find(fresh.begin(), fresh.end(), id) == fresh.end()) fresh.push_back(id);
+  }
+  if (!fresh.empty()) models.Prefetch(fresh);
+  if (readAhead)  // [hitches] (what each new kind upgrades to, made ahead: ModelCache::ReadAheadUpgrade)
+    for (const std::string& id : fresh) models.ReadAheadUpgrade(id);
 }
 
 void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
@@ -4821,18 +4847,8 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
           volumes.OfferArea({h.position[0], h.position[1], h.position[2]}, h.radius, static_cast<double>(h.tick) * 0.1, type == "nuke");
         } else if (VolfxLog* log = VolfxLog::Get()) log->Declined(false, h.radius, "high in the air, under the water, a warp-in's or burning on");
       }
-  CpuTimes::Part("units seen first: their files read ahead");
-  {  // (their models' files read on the worker threads, all together; the models are made below)
-    std::vector<std::string> fresh;
-    for (const FrameUnit& u : frame.units) {
-      if (!u.Seen() || u.blueprint >= frame.blueprints->size() || (u.blueprint < unitModels_.size() && unitModels_[u.blueprint].known)) continue;
-      const std::string& id = (*frame.blueprints)[u.blueprint];
-      if (!id.empty() && std::find(fresh.begin(), fresh.end(), id) == fresh.end()) fresh.push_back(id);
-    }
-    if (!fresh.empty()) models.Prefetch(fresh);
-    if (readAhead)  // [hitches] (what each new kind upgrades to, made ahead: ModelCache::ReadAheadUpgrade)
-      for (const std::string& id : fresh) models.ReadAheadUpgrade(id);
-  }
+  if (freshKindsOf_ != frame.units.data()) ReadFreshKinds(frame);  // [freshkinds] (the models are made below)
+  freshKindsOf_ = nullptr;
   CpuTimes::Part("units listed");
   {  // hits on personal shields: each the nearest unit with its shield up that the hit lies at (its
      // place on the model at rest, where the shield's lattice is painted), for the lattice to light there

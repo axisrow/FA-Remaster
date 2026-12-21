@@ -1023,6 +1023,14 @@ float2 GroundParallax(float3 world, float3 base, float4 low, float4 high, float2
 }
 #endif
 
+float4 LayersHere(float4 shares, int first) {  // [layercut] (Ground, below; `first`: the layer of the first of the four)
+  [branch] if (groundLook.z > 1.5 && look > 0.5) {
+    const float none = 1.02 / 255;
+    float4 rich = float4(albedoTile[first].y, albedoTile[first + 1].y, albedoTile[first + 2].y, albedoTile[first + 3].y);
+    shares = lerp(shares, saturate((shares - none) / (1 - none)), step(0.5, rich));
+  }
+  return shares;
+}
 float4 Ground(VOut i) {
   float2 xz = i.world.xz;
   float2 uv = MirrorUv(xz * mapSize.zw);
@@ -1032,11 +1040,24 @@ float4 Ground(VOut i) {
   float4 rawLow = maskLow.Sample(samplerLinearClamp, uv);
   float4 rawHigh = maskHigh.Sample(samplerLinearClamp, uv) * xp;
   float4 low = saturate(rawLow * 2 - 1), high = saturate(rawHigh * 2 - 1);
+  // [layercut] A mask's "none of this layer" is 128 of 255 (SETONS_R, every map made so): times two less one that is not 0
+  // but a 255th, so every layer was read everywhere (its three maps, each with the anisotropic sampler) to be laid at a
+  // share of 0.4 %, where one or two of the eight lie. The remastered layers' shares with that 255th taken off, the rest
+  // stretched so that a full mask stays full (groundLook.z 2; else as before).
+  low = LayersHere(low, 1);
+  high = LayersHere(high, 5);
 
   // (read with the place's own steps, so that a layer can be skipped where it is not there at all:
   // inside such a branch the sampler cannot work the steps out itself; the temporal upscaler's bias, view.h,
   // as steps that much smaller)
   float2 stepX = ddx(xz) * exp2(temporal.x), stepY = ddy(xz) * exp2(temporal.x);
+  // [faraniso] (World::groundAniso) about temporal.y anisotropic taps at most: the shorter step lengthened until the longer is no more
+  // than that many times it (the ground seen at a low angle read about as a sampler of that anisotropy would read it)
+  [branch] if (temporal.y > 0) {
+    float sx = dot(stepX, stepX), sy = dot(stepY, stepY), most = temporal.y * temporal.y;
+    if (sx > sy * most) stepY *= sqrt(sx / (most * max(sy, 1e-20)));
+    else if (sy > sx * most) stepX *= sqrt(sy / (most * max(sx, 1e-20)));
+  }
 #ifdef GROUND_MORE
   // [ground mud] the mask's weight here, read once a pixel where the layers' masks are (not moved by the relief); the relief
   // close by mostly filled where it is mud. [rain ground] the slow patches the ground soaks in.
@@ -1120,7 +1141,7 @@ float4 Ground(VOut i) {
 #endif
   // a layer laid over what is there only where it is there: a share of nothing changes nothing, and a
   // map's layers each cover a part of it only (most pixels need two or three of the ten)
-  #define OVER(value, read, share) [branch] if ((share) > 0.002) value = lerp(value, read, share)
+  #define OVER(value, read, share) [branch] if ((share) > 0) value = lerp(value, read, share)
   // A remastered map's layers (modern look): where a layer has its third map, it does not fade
   // evenly into what lies under it: its high places come through first (how much of it shows is
   // its mask pushed by its height), and it brings its own roughness and crease shading.
@@ -1132,7 +1153,8 @@ float4 Ground(VOut i) {
     matter = float3(m.r, m.g, 1);
   }
   #define RICH(n, mask, raw) \
-    [branch] if (look > 0.5 && albedoTile[n].y > 0.5 && raw > 0.002) { \
+    if (groundLook.z > 1.5 && look > 0.5 && albedoTile[n].y > 0.5) raw = mask;  /* [layercut] (a layer that is not here is not read) */ \
+    [branch] if (look > 0.5 && albedoTile[n].y > 0.5 && (groundLook.z > 1.5 ? raw > 0 : raw > 0.002)) { \
       float3 m = materialMaps.SampleGrad(samplerAniso, float3(LXZ * albedoTile[n].x, n), stepX * albedoTile[n].x, stepY * albedoTile[n].x).rgb; \
       [branch] if (albedoTile[n].y > 1.5) { /* [softblend] */ \
         float mean = materialMaps.SampleLevel(samplerLinear, float3(0.5, 0.5, n), 16).b; \
@@ -1159,6 +1181,8 @@ float4 Ground(VOut i) {
   RICH(8, high.w, rawHigh.w)
   float4 albedo = ALBEDO(0);
   OVER(albedo, ALBEDO(1), low.x);
+  float4 second = 0;
+  [branch] if (low.y > 0 || params.z > 0.5) second = ALBEDO(2);
   float3 glowing = 0;
   [branch] if (params.z > 0.5) {
     // the glowing look: the second stratum's picture goes round a circle of a hundredth of itself,
@@ -1167,13 +1191,11 @@ float4 Ground(VOut i) {
     float2 drift;
     sincos(time * 0.125, drift.x, drift.y);
     drift *= 0.01;
-    float4 second = albedoMaps[2].Sample(samplerAniso, xz * albedoTile[2].x + drift);
+    second = albedoMaps[2].Sample(samplerAniso, xz * albedoTile[2].x + drift);
     glowing = second.rgb * (albedoMaps[2].Sample(samplerAniso, xz * albedoTile[2].x + drift.yx).a * low.y);
     second.a = 0;
-    albedo = lerp(albedo, second, low.y);
-  } else {
-    OVER(albedo, ALBEDO(2), low.y);
   }
+  albedo = lerp(albedo, second, low.y);
   OVER(albedo, ALBEDO(3), low.z);
   OVER(albedo, ALBEDO(4), low.w);
   OVER(albedo, ALBEDO(5), high.x);
@@ -1255,7 +1277,7 @@ float4 Ground(VOut i) {
     }
 #endif
 #ifdef MODERN_WATER
-    [branch] if (shore.x > 0.5 && abs(i.world.y - shore.y) < shore.z + 2.0) {
+    [branch] if (shore.x > 0.5) {
       // the beach the waves have just wetted: darker and shinier in a band over the water's level, its edge
       // uneven
       float uneven = (CloudNoise(float3(i.world.xz * 0.7, 2.5)) - 0.5) * shore.z * 0.8;
