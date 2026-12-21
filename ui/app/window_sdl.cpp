@@ -32,6 +32,9 @@
 #ifdef __linux__
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <SDL3/SDL_metal.h>  // (the Metal backend draws into the window's CAMetalLayer, through an SDL_MetalView)
+#endif
 
 namespace moho::ui {
 namespace {
@@ -191,6 +194,9 @@ Window::~Window() {
   if (arrow_) SDL_DestroyCursor(static_cast<SDL_Cursor*>(arrow_));
   if (texture_) SDL_DestroyTexture(static_cast<SDL_Texture*>(texture_));
   if (renderer_) SDL_DestroyRenderer(static_cast<SDL_Renderer*>(renderer_));
+#ifdef __APPLE__
+  if (metalView_) SDL_Metal_DestroyView(static_cast<SDL_MetalView>(metalView_));
+#endif
   if (sdl_) SDL_DestroyWindow(Sdl(sdl_));
 }
 
@@ -200,7 +206,7 @@ bool Window::Create(int width, int height, const char* title, Callbacks cb, bool
   if (!VideoUp()) return false;
   SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE;
 #ifndef _WIN32
-  flags |= SDL_WINDOW_VULKAN;  // (the renderer's picture draws into it: Vulkan, through MoltenVK on a Mac)
+  flags |= Window::UsingMetal() ? SDL_WINDOW_METAL : SDL_WINDOW_VULKAN;  // (the renderer's picture draws into it)
 #endif
   // (the screen's own mode: a window without a frame over it; on another screen than the main one, made there
   // first and then put in full screen, SDL taking the screen the window is on)
@@ -214,6 +220,12 @@ bool Window::Create(int width, int height, const char* title, Callbacks cb, bool
     return false;
   }
   sdl_ = w;
+#ifdef __APPLE__
+  if (Window::UsingMetal()) {
+    metalView_ = SDL_Metal_CreateView(w);
+    if (!metalView_) Logf(LogLevel::Warning, "moho64ui: the window's Metal view was not made (SDL: %s)", SDL_GetError());
+  }
+#endif
   SdlWindows()[SDL_GetWindowID(w)] = this;
   // (ours, Chris 2026-11-13, as window.cpp: a framed window's smallest size, where it last stood, maximized. UNTESTED
   // on Linux and Mac: no such PC here.)
@@ -255,6 +267,27 @@ uint64_t Window::CreateSurface(void* vkInstance) const {
     return 0;
   }
   return reinterpret_cast<uint64_t>(surface);
+}
+
+bool Window::UsingMetal() {
+#ifdef __APPLE__
+  const char* b = std::getenv("MOHO64_BACKEND");
+  return !(b && std::strcmp(b, "vulkan") == 0);
+#else
+  return false;
+#endif
+}
+
+// (No better answer than window.cpp's: the SDL window gives no screen index, and
+// NoteWindowScreen falls back to the window's middle point.)
+int Window::ScreenIndex() const { return -1; }
+
+void* Window::MetalLayer() const {
+#ifdef __APPLE__
+  return metalView_ ? SDL_Metal_GetLayer(static_cast<SDL_MetalView>(metalView_)) : nullptr;
+#else
+  return nullptr;
+#endif
 }
 
 void Window::Show() {
@@ -704,6 +737,8 @@ void RegisterWindowTestBindings(lua_State* L) {
   lua_register(L, "moho64ui_SdlMods", l_SdlMods);
   lua_pushboolean(L, kCmdIsCtrl);
   lua_setglobal(L, "moho64ui_SdlCmdIsCtrl");  // (whether this build takes Cmd as Ctrl)
+  lua_pushstring(L, kCmdIsCtrl ? "macos" : "linux");
+  lua_setglobal(L, "moho64ui_Platform");  // (this fork: the platform for the scripts, "macos" where Cmd is Ctrl, else "linux"; the Windows build sets none)
   lua_register(L, "moho64ui_SdlText", l_SdlText);
   lua_register(L, "moho64ui_SdlMouse", l_SdlMouse);
 }

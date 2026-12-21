@@ -1683,6 +1683,30 @@ do
     end
 end
 
+-- (This fork, 2026-12-21: a Mac has no Direct3D. There the program's picture is drawn by Metal, the default on a Mac, or
+-- by Vulkan through MoltenVK, and the Windows default kept in a profile counts as Metal (render/gfx.cpp, Device::Create).
+-- So the Graphics API list on a Mac names Metal and Vulkan alone, with the tip to match. Only the list is changed: the
+-- key of Metal is the Windows default's, d3d12, and no setting of a profile is touched. moho64ui_Platform is the
+-- window's word for the platform (ui/app/window_sdl.cpp); the Windows build has none.)
+if rawget(_G, 'moho64ui_Platform') == 'macos' then
+    local function forTheApi(item)
+        if type(item) == 'table' and item.key == 'remaster_graphics_api' then
+            item.tip = "Draws with Metal or Vulkan (through MoltenVK). Applies from the next map loaded."
+            if item.custom then
+                item.custom.states = {
+                    { text = "Metal", key = 'd3d12' },
+                    { text = "Vulkan", key = 'vulkan' },
+                }
+            end
+        end
+    end
+    for _, item in looks do forTheApi(item) end
+    for _, tabKey in optionsOrder do
+        local tab = options[tabKey]
+        for _, item in (tab and tab.items) or {} do forTheApi(item) end
+    end
+end
+
 -- Our options' tips in the game's tooltip table: FAF's dialog shows only Tooltips["options_" .. key]
 -- (/lua/ui/help/tooltips.lua; its CreateOption, Tooltip.CreateMouseoverDisplay) and never an item's `tip`, so until
 -- 2026-11-08 hovering one of ours showed its key and "No Description". An entry already there (a later FAF's) is kept.

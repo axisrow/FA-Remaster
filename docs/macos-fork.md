@@ -43,7 +43,9 @@ not used for three days, and the package went that way on 16 December 2026, its 
 `/tmp/fa-venv/bin/pip install --force-reinstall ziglang==0.17.1` brings it back. `--sdl-lib` says where Homebrew's
 SDL 3 is, which pkg-config would tell the script on a machine that has it. Homebrew's `sdl3`, `vulkan-loader` and
 `molten-vk` are what the game needed on 11 December 2026. The simulation builds for Rosetta as well
-(`--target x86_64-macos --out build-zig-x64`), and that program starts.
+(`--target x86_64-macos --out build-zig-x64`), and that program starts. Since the Metal backend (below, "The picture by
+Metal") `ui/build_ui.py` builds the program on a Mac with Xcode's own compiler, Apple clang, when it is on the path; the
+two lines are the same, and Xcode's command line tools are to be installed.
 
 ## Running it
 
@@ -380,6 +382,60 @@ fork did for two days (gone since the fifth sync). The scenario, a script outsid
 group and the minimap shown, saved, loaded over itself, then 40 game seconds. On the build of the fifth sync, in the
 window: the loaded game's screen shown at 20.3 s of the game, the game on to its 60.7 s, `closed in order`.
 
+## The picture by Metal
+
+From 21 December 2026 the program has a native Metal backend on a Mac, beside Vulkan through MoltenVK. It is not this
+fork's writing: it is H1D's (Artem Sushchev), from his pull request 21 to the parent (the branch `macos-metal-port`, head
+`269d3407`, open there and in conflict with his main when this was written), taken as this fork takes the parent's
+requests: the content in one commit of this fork, his commits not in its history. The parent's main has no Metal yet.
+
+**What was taken.** Commits 2 to 5 of that request: the backend `render/gfx_metal.mm` (2,408 lines, the usual Metal API;
+the shaders as MSL 3.1, made from the HLSL by DXC and SPIRV-Cross), its changes to the renderer (the shared shaders of
+water, ocean, decals and air, the choice of the backend in `render/gfx.cpp`, `WorldPicture`'s Metal path, the window's
+`CAMetalLayer` handed over in `ui/app/game_session.cpp`) and the rules of `ui/build_ui.py`. Applied to this fork's main
+with three-way merging, 29 files took them without a conflict. With those rules the Mac build takes
+`render/load_test.cpp`, `recover_test.cpp` and `views_test.cpp` out as well (`ui/build_ui.py`'s `win_only`): they are
+the Windows viewer's check entry points, and on `main` they only ever compiled on a Mac as `_WIN32`-guarded stubs.
+
+**What stayed ours.** The first commit of that request (saves, Retina, sockets, an .app bundle) was not taken: the fork
+and the parent have their own, and saving on a Mac is as written above. In `ui/app/window_sdl.cpp` only Metal's lines
+were added to our version: the window is made with `SDL_WINDOW_METAL` when Metal draws, an `SDL_MetalView` is made on it,
+and `Window::UsingMetal()` says which backend is in use. The request's changes to Retina, to several displays, to
+`MOHO64UI_DISPLAY` and `MOHO64UI_NO_FOCUS` were left out.
+
+**What was mended.** The backend was written against a renderer of 46 texture registers, with the places of the two
+shader buffers and the six samplers written as numbers (62, 63 and 64 to 69). The parent's main has 48 registers since
+his snow bake (`render/gfx.h`: `kVulkanBufferBinding`, `kVulkanSamplerBinding`), so on this main every shader that reads
+a shader buffer failed to compile as MSL, and Metal drew the sky alone: 24 draw calls where Vulkan made 134. The errors
+go to the standard error, not to the log. The numbers are the constants of `render/gfx.h` now, and the key of the shader
+cache was raised, for the MSL has the places in it.
+
+**How it is chosen.** In Options, the Remastered tab, Graphics API: on a Mac the list names **Metal** and **Vulkan**, and
+Metal is the default. The Windows default kept in a profile counts as Metal: the key of Metal in the profile is the
+Windows default's, `d3d12`, and nothing of a profile is changed. The list is made by lines added at the end of
+`ui/data/hook/lua/options/options.lua`, from the window's word for the platform (`moho64ui_Platform`,
+`ui/app/window_sdl.cpp`). A check picks Vulkan with the environment variable `MOHO64_BACKEND=vulkan`, whatever the
+option says.
+
+**Where the shaders are kept.** By default in `~/Library/Caches/FA Remastered/shaders` (the request's place, the
+system's), not in `~/.cache/fa-remaster-shaders` as the build without Metal had. A check names its own:
+`--shader-cache <folder>`.
+
+**Read on 21 December 2026** on MacBook Pro 14-inch, Apple M5 chip (10-core CPU: 4 performance and 6 efficiency cores,
+10-core GPU), 24 GB, macOS 27.0.1 (SDK 27.3; `system_profiler` says `Metal Support: Metal 4`), on both backends, each
+`TEST done: 0 failed`:
+
+- In a window, silent, every run ended by its own timer: the menu, 300 frames (the log says `the picture's device: Metal
+  on Apple M5`, and `Vulkan on Apple M5` with the variable above); a game by the AI Commander mod's check; the game's own
+  photo of the world (`remaster_photo`), alike on both by eye; with Metal's validation layer on for a whole game, no
+  error. The count of the draw calls in the same scene: 137 on Metal, 134 on Vulkan.
+- Without a window: `font_fallback.lua` (7 checks), `lobby_slots.lua` (110), `saved_game.lua` (`save` 12, `ingame` 31,
+  `load` 31, `dialog` 39, `blocked` 5), the AI Commander mod's eight runs (116); `moho64 --check-lua`: 8,002 files,
+  0 failed.
+
+A run that saves is to let the program start itself again, as it does (`MOHO64_MACOS_ONCE_MORE` not set beforehand):
+with the variable set the process stands shifted and saving is refused, as above.
+
 ## Not working, or not checked
 
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
@@ -404,6 +460,11 @@ window: the loaded game's screen shown at 20.3 s of the game, the game on to its
   was on and went on: `load` and `edge` in the window ended with "29 small at the end, 0 full", and the loaded game with a
   control group swapped 3 textures up. Whether a swap is seen on the screen is not known.
 - **A game to its end**: the checks saw one to its 40th second.
+- **Metal** ("The picture by Metal", above): a map with snow was not played on it, so the snow bake's pass and its two
+  texture registers, the cause of the mending, were not exercised; the builds of Windows and Linux were not made with
+  the request's changes to the shared renderer; the world was seen through the program's own photos and the count of its
+  draw calls, not by eye in a window; ray tracing on Metal (the backend has it: the log says `ray tracing: yes`) was not
+  tried; and Metal 4, the family of the API that the system names, is not used: the backend is the usual Metal API.
 - **A save made before a restart of the Mac** has not been loaded. The audit, the saved games' safety net
   (`MOHO64_SAVE_AUDIT`, `docs/save-load.md`), is built on Windows only, so the block has not been read through on a
   Mac. And on a Mac the C++ library is the system's own, outside the program, where no start puts it: a pointer of a
