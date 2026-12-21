@@ -1141,7 +1141,7 @@ class VulkanDevice final : public Device {
   // thread's own); the pipeline layouts are shared under layoutsMutex_
   bool backgroundAsked_ = false;
   std::vector<std::thread> backgroundThreads_;  // [bgpool] (several: as the Direct3D 12 device's)
-  std::mutex backgroundMutex_, layoutsMutex_;
+  std::mutex backgroundMutex_, layoutsMutex_, specMutex_;  // (specMutex_: the pipelines' specVariants maps, as Metal's per-pipe variantsMutex)
   std::condition_variable backgroundWake_, backgroundDone_;
   std::deque<std::shared_ptr<BackgroundPipeline>> backgroundQueue_;
   int backgroundMaking_ = 0;  // [bgload] (those being made now)
@@ -4266,6 +4266,9 @@ void VulkanDevice::ResolvePipeline(PipelineRec* rec, VkPipeline* outPipe, const 
   uint32_t want = shaderFeatures_.load(std::memory_order_relaxed) & rec->specRelevant;
   if (!(want & kFeatClouds)) want &= ~kFeatCloudProc;
   if (want == rec->specRelevant) return;
+  // (the parallel recorders of one frame can reach this line on the same pipeline at once, so the variants' map is
+  // read, taken over and grown under one lock, as Metal's Choose holds its per-pipe one; gfx_metal.mm)
+  std::lock_guard<std::mutex> specLock(specMutex_);
   for (SpecVariant& v : *rec->specVariants) {
     if (v.mask != want) continue;
     if (v.pipeline) {
