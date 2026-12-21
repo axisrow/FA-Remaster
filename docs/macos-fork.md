@@ -530,7 +530,12 @@ On a Mac the game's Ctrl is Cmd (`ui/app/window_sdl.cpp`, `kCmdIsCtrl`): both ke
 The check is `ui/tests/key_name_mac.lua` (11 checks, the front end, without a window). On the installed build of
 `4b5fb6e1`, with this tree's `ui/data` by `--own`: 0 failed; on the installed tree, without the hook, the same script
 fails 7 lines, those that expect Cmd. `report_ask.lua` in the front end (16 checks) and `retest.lua`'s `panel` case each
-keep the author's line and have the Mac's beside it; both ended 0 failed. Not checked: a picture of these screens in a
+keep the author's line and have the Mac's beside it; both ended 0 failed. Without a window the key binding screen had
+drawn one text of a key when the check read it; every row of its list is made by `FormatKeyName`, which the check calls.
+No reader of that table goes by its values: in the game's data (FAF 3840, searched on 22 December 2026)
+`ui/dialogs/keybindings.lua` and `keymap/keymapper.lua`'s `LocalizeKeyName`, in this program `palette.lua`, `report.lua`
+and `retest.lua`; the AI Commander mod does not read it. The stock game's own archives and other mods were not searched.
+Not checked: a picture of these screens in a
 window; the builds of Windows and Linux; Cmd pressed in these runs (that the engine takes it as Ctrl is
 `ui/tests/sdl_input.lua`'s, not run here).
 

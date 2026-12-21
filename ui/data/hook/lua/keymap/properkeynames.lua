@@ -7,8 +7,12 @@
 -- a Problem, the re-test panel).
 -- The keys do what they did. The binding the key binding screen stores is made of keyNames.lua's words (keyPattern),
 -- the saved bindings and the engine's matching go by "Ctrl-...", and the keys of this table are as they were: only the
--- name of Ctrl is another. Windows and Linux read what they read now. moho64ui_Platform is the window's word for the
--- platform (ui/app/window_sdl.cpp); the Windows build sets none.
+-- name of Ctrl is another. No reader of the table goes by its values: each looks a key up to show its name. In the
+-- game's data (FAF 3840, read on 22 December 2026): ui/dialogs/keybindings.lua and keymap/keymapper.lua's
+-- LocalizeKeyName; in this program: palette.lua, report.lua, retest.lua. The stock game's own archives and mods were
+-- not searched.
+-- Windows and Linux read what they read now. moho64ui_Platform is the window's word for the platform
+-- (ui/app/window_sdl.cpp); the Windows build sets none.
 if rawget(_G, 'moho64ui_Platform') == 'macos' then
     properKeyNames['Ctrl'] = "Cmd"
 end
