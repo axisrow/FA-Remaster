@@ -48,7 +48,7 @@ brings it; the lines named below are its.
 A program of 279 lines (`run`; not in the repository): offscreen, no window. Device → allocator → MTL4
 queue → MTL4 compiler → one MSL 4.0 library (vertex, fragment, compute; one argument-table
 struct `Table { constant Vin* tri [[id(0)]]; device float* out [[id(1)]];
-texture2d<float> tex [[id(0)]; sampler smp [[id(0)]; }` passed by value to all three entry
+texture2d<float> tex [[id(0)]]; sampler smp [[id(0)]]; }` passed by value to all three entry
 points) → render and compute pipelines → one `MTL4CommandBuffer` that draws a triangle into an
 8x8 private BGRA texture twice (second time from the same source compiled by the classic
 device call), dispatches 16 compute threads sampling a 4x4 RGBA8 texture into a shared float
