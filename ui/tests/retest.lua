@@ -590,7 +590,13 @@ ForkThread(function()
     local KeyMapper = import("/lua/keymap/keymapper.lua")
     check("Ctrl-Shift-R is its key", moho64ui_KeyMapAction("Ctrl-Shift-R"), "remaster_retest")
     check("a key action with its name in the key binding screen", KeyMapper.GetActionName('remaster_retest'), "Re-test list (open / close)")
+    -- (This fork: on a Mac the game's Ctrl is named Cmd wherever a key is named for the player, by the hook of
+    -- ui/data/hook/lua/keymap/properkeynames.lua, the fork's issue 26; his line stands, the Mac's is checked beside it)
+    if rawget(_G, 'moho64ui_Platform') == 'macos' then
+    check("the panel names its key", c.hint:GetText(), "Cmd + Shift + R hides it")
+    else
     check("the panel names its key", c.hint:GetText(), "Ctrl + Shift + R hides it")
+    end
     moho64ui_Key("r", "Ctrl Shift")
     check("the key closes it", tostring(Panel.State.open) .. " " .. tostring(Panel.Controls.window), "false nil")
     check("closed is kept in the profile", (profileKept('remaster_retest') or {}).open, false)

@@ -171,12 +171,22 @@ ForkThread(function()
     WaitSeconds(1)
     local main = import("/lua/ui/menus/main.lua")
     check("Ctrl-F1 is the report's key", string.find(moho64ui_KeyMapAction("Ctrl-F1") or "", "/moho64ui/lua/report.lua", 1, true) ~= nil, true)
+    -- (This fork: on a Mac the game's Ctrl is named Cmd wherever a key is named for the player, by the hook of
+    -- ui/data/hook/lua/keymap/properkeynames.lua, the fork's issue 26; his line stands, the Mac's is checked beside it)
+    if rawget(_G, 'moho64ui_Platform') == 'macos' then
+    check("the key as the game names it", Report.KeyText(), "Cmd + F1")
+    else
     check("the key as the game names it", Report.KeyText(), "Ctrl + F1")
+    end
     local KeyMapper = import("/lua/keymap/keymapper.lua")
     check("the key action's name", KeyMapper.GetActionName('remaster_report_ask'), "Report a problem (writes a report onto your Desktop)")
     local link = main.RemasterMenuReport.link
     check("the main menu has the line", up(link), true)
+    if rawget(_G, 'moho64ui_Platform') == 'macos' then
+    check("its text, with the key", main.RemasterMenuReport.text, "Report a Problem  (Cmd + F1)")
+    else
     check("its text, with the key", main.RemasterMenuReport.text, "Report a Problem  (Ctrl + F1)")
+    end
     if link then
         local frame = GetFrame(0)
         check("in the bottom left corner, inside the screen", link.Left() >= 0 and link.Left() < frame.Right() / 4 and link.Top() > frame.Bottom() * 0.9 and link.Bottom() <= frame.Bottom(), true)

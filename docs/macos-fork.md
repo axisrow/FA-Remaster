@@ -511,6 +511,29 @@ of whoever is at the Mac rests, not to the build.
 Not checked at this sync: the builds of Windows and Linux (the build script's Linux lines are his, with this fork's
 Mac lines beside them, and were not run here); a map with snow on Metal; the world by eye in a window.
 
+## Cmd for Ctrl on a Mac: the names of keys (22 December 2026)
+
+On a Mac the game's Ctrl is Cmd (`ui/app/window_sdl.cpp`, `kCmdIsCtrl`): both keys work, and until now the player read
+"Ctrl" wherever a key was named (the fork's issue 26). The word changes in one place, the hook
+`ui/data/hook/lua/keymap/properkeynames.lua`, read after the game's table of the names the screen shows
+(`/lua/keymap/properkeynames.lua`): on a Mac, and only there (`moho64ui_Platform` is `macos`), the shown name of Ctrl is
+**Cmd**. The sign ⌘ was not taken: it is not known that the game's faces have it, and no window was looked at.
+
+- What reads that name, in the game's code: the key binding screen (its list, and the text while the player hits the
+  keys), its tooltips, the key's name inside its translated lines; and in this program's: the command palette, Report a
+  Problem's line, the re-test panel's hint.
+- What does not change: the keys. The binding the key binding screen stores is made of `keyNames.lua`'s words, the saved
+  bindings and the engine's matching go by `Ctrl-...`. Windows and Linux read what they read.
+- Still says Ctrl, in lines written as plain text: the unit inspector ("Ctrl-Alt-I closes"), the replay timeline's
+  tooltip, the What's New list; and the AI Commander mod's line, in its own repository.
+
+The check is `ui/tests/key_name_mac.lua` (11 checks, the front end, without a window). On the installed build of
+`4b5fb6e1`, with this tree's `ui/data` by `--own`: 0 failed; on the installed tree, without the hook, the same script
+fails 7 lines, those that expect Cmd. `report_ask.lua` in the front end (16 checks) and `retest.lua`'s `panel` case each
+keep the author's line and have the Mac's beside it; both ended 0 failed. Not checked: a picture of these screens in a
+window; the builds of Windows and Linux; Cmd pressed in these runs (that the engine takes it as Ctrl is
+`ui/tests/sdl_input.lua`'s, not run here).
+
 ## Not working, or not checked
 
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the
