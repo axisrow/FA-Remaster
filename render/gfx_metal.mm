@@ -622,6 +622,10 @@ class MetalDevice final : public Device {
   void BeginFrame(const float clear[4]) override;
   void BeginPass(const PassDesc& pass) override;
   void Resolve(Texture from, Texture to) override;
+  bool StoreResolve() const override {  // [storeresolve]
+    static const bool off = std::getenv("MOHO64_METAL_NO_STORE_RESOLVE") != nullptr;  // (the copies in passes of their own again)
+    return !off;
+  }
   bool SupportsTextureCopy() const override { return true; }
   bool CopyTexture(Texture from, Texture to) override;
   void SetPipeline(Pipeline pipeline) override;
@@ -684,6 +688,10 @@ class MetalDevice final : public Device {
   id<MTLRenderPipelineState> presenter_ = nil;
   DrawRecorder main_{*this};
   MTLRenderPassDescriptor* pass_ = nil;
+  // [storeresolve] The pass's resolve at its store (PassDesc::resolve): the pair it resolves while it lasts, and the pair
+  // the pass just ended resolved, for Resolve to find its work done.
+  Texture storeFrom_, storeTo_, storedFrom_, storedTo_;
+  bool storing_ = false, stored_ = false;
   id<MTLParallelRenderCommandEncoder> parallel_ = nil;
   std::vector<std::unique_ptr<DrawRecorder>> recorders_;
   std::shared_ptr<Pipe> compute_;
@@ -1269,6 +1277,7 @@ void MetalDevice::Pause() {
 
 void MetalDevice::EndPass() {
   if (parallel_) EndParallel();
+  if (storing_) stored_ = true, storedFrom_ = storeFrom_, storedTo_ = storeTo_, storing_ = false;  // [storeresolve] (Resolve finds it so)
   Pause();
   pass_ = nil;
 }
@@ -1300,8 +1309,12 @@ bool MetalDevice::Resume(bool depth) {
 void MetalDevice::BeginPass(const PassDesc& requested) {
   @autoreleasepool {
     EndPass();
+    storing_ = false;  // [storeresolve]
     if (!cmd_) return;
     PassDesc p = requested.window && ViewWindowOn() ? ViewWindowPass(requested) : requested;
+    // [storeresolve] (a pass that draws into the source again: the picture the pass before resolved at its store is gone. A
+    // pass into other targets in between leaves it: Resolve finds it done.)
+    if (stored_ && p.color == storedFrom_) stored_ = false;
     Image color = nil, depth = nil;
     if (p.window) {
       color = photo_ ? photoBack_ : back_;
@@ -1314,6 +1327,7 @@ void MetalDevice::BeginPass(const PassDesc& requested) {
       if (c) color = c->texture;
       if (d) depth = d->texture;
       for (auto& t : main_.state.textures) if (t == p.color || t == p.depth) t = {};
+      if (p.resolve) for (auto& t : main_.state.textures) if (t == p.resolve) t = {};  // [storeresolve] (a resolve target is not read in its own pass)
     }
     if (!color && !depth) return;
     if (depth && (p.depthLayer < 0 || NSUInteger(p.depthLayer) >= depth.arrayLength)) return;
@@ -1325,6 +1339,18 @@ void MetalDevice::BeginPass(const PassDesc& requested) {
       a.loadAction = p.clearColor ? MTLLoadActionClear : MTLLoadActionLoad;
       a.clearColor = MTLClearColorMake(p.clearValue[0], p.clearValue[1], p.clearValue[2], p.clearValue[3]);
       a.storeAction = MTLStoreActionStore;
+      // [storeresolve] The resolve at the store (PassDesc::resolve): the samples leave the tiles averaged, none loaded again.
+      // (They are stored too: the passes after this one draw into them, as before.) A target that does not fit the picture
+      // is left alone: Resolve makes the copy in a pass of its own, as before.
+      if (p.resolve) {
+        auto r = textures_.Get(p.resolve.id);
+        if (r && r->target && !r->storage && color.sampleCount > 1 && r->texture.sampleCount == 1 &&
+            r->texture.pixelFormat == color.pixelFormat && r->texture.width == color.width && r->texture.height == color.height) {
+          a.resolveTexture = r->texture;
+          a.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+          storeFrom_ = p.color, storeTo_ = p.resolve, storing_ = true;
+        }
+      }
     }
     if (depth) {
       auto* a = pass_.depthAttachment;
@@ -1342,6 +1368,10 @@ void MetalDevice::Resolve(Texture from, Texture to) {
   @autoreleasepool {
     if (profiling_) FlushProfile(lastMark_);
     EndPass();
+    // [storeresolve] The pass just ended resolved this very pair at its store: nothing to load and resolve again.
+    const bool done = stored_ && storedFrom_ == from && storedTo_ == to;
+    stored_ = false;
+    if (done) return;
     auto a = textures_.Get(from.id), b = textures_.Get(to.id);
     if (!cmd_ || !a || !b || !a->target || !b->target || a->storage || b->storage || a->format == Format::D32 ||
         a->format != b->format) return;

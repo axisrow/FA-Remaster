@@ -184,6 +184,10 @@ struct PassDesc {
   bool clearColor = true;
   float clearValue[4] = {0, 0, 0, 0};
   bool clearDepth = true;
+  // [storeresolve] When set: at the pass's end the multi-sample colour target is averaged into this ordinary target of the
+  // same size and format, where the pass stores. The multi-sample target stays as it was for the passes after it. A device
+  // that cannot (Device::StoreResolve false) leaves it alone: Resolve afterwards makes the copy, as before.
+  Texture resolve = {};
 };
 
 enum class AttrType : uint8_t { Float1, Float2, Float3, Float4, UByte4, UByte4N, Short2N, Short4N };
@@ -519,6 +523,9 @@ class Device {
   // Averages a multi-sample colour target into an ordinary one (same size and format). Ends the
   // current pass; begin another before drawing again.
   virtual void Resolve(Texture from, Texture to) = 0;
+  // [storeresolve] Whether BeginPass honours PassDesc::resolve. There Resolve(from, to) does nothing when the pass just
+  // ended already resolved that pair at its store (nothing begun since): the picture is where it was asked to be.
+  virtual bool StoreResolve() const { return false; }
   // Same-size, same-format GPU texture copy (including D32 depth). False where unsupported.
   virtual bool SupportsTextureCopy() const { return false; }
   virtual bool CopyTexture(Texture from, Texture to) { (void)from, (void)to; return false; }

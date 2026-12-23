@@ -166,6 +166,7 @@ class LoadingDevice final : public gfx::Device {
   void BeginFrame(const float clearColor[4]) override;
   void BeginPass(const gfx::PassDesc& pass) override;
   void Resolve(gfx::Texture from, gfx::Texture to) override;
+  bool StoreResolve() const override { return real_->StoreResolve(); }  // [storeresolve] (the real device's answer)
   bool SupportsTextureCopy() const override { return real_->SupportsTextureCopy(); }
   bool CopyTexture(gfx::Texture from, gfx::Texture to) override;
   void SetPipeline(gfx::Pipeline pipeline) override {

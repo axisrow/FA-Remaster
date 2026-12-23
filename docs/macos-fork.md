@@ -560,6 +560,27 @@ card's ms a frame on the pause, the least of a run's seconds): 6.64-6.69 against
 of the next section, three and more runs on 23 December: the frame 0.6-0.8 ms shorter, 9-11 %. Not checked: a heavy battle
 (the replay has none); shadows by eye in play on other maps.
 
+## The picture's copies resolved where the pass stores, by Metal
+
+22 and 23 December 2026, issue 31. A copy of the picture (the water's and a cloaked unit's look through to what is behind
+them, `Post::CopyBehind`; the last pass into the picture the screen reads, `Post::Present`) is a multi-sample picture
+averaged into an ordinary one. In Metal each was a pass of its own after the pass that drew: it loaded the multi-sample
+picture from memory, averaged it and stored the multi-sample picture again. Three of them a frame at the usual settings.
+
+Now the pass that drew makes the copy where it stores (`PassDesc::resolve`, `Device::StoreResolve`; the lines marked
+`[storeresolve]` in `render/gfx.h`, `post.cpp`, `bg_load.h` and `gfx_metal.mm`): the samples leave the card's tiles
+averaged, none loaded again. The pass is known one frame ahead only, for a copy is asked for after the pass that drew; so
+`Post` remembers after which scene pass of a frame each copy was asked, and the frame after gives that pass its resolve at
+its store. Nothing depends on the remembering: `MetalDevice::Resolve` finds its work done only when the pass just ended
+really resolved that very pair, a pass that draws into the multi-sample picture again makes that copy stale, and a frame
+that asks elsewhere gets the pass of its own, as before. Direct3D 12 and Vulkan do not change: `StoreResolve` is false
+there and `Post` asks nothing.
+
+Measured on 22 December 2026, three runs in turn with the installed build (the least of a run's seconds, the card's ms a
+frame on the pause): 6.62-6.87 against 6.30-6.34, 5 %. The pictures are the same: the replay's fingerprint check, and
+photos of one tick against the build without the change. `MOHO64_METAL_NO_STORE_RESOLVE` in the environment makes the
+copies in passes of their own again. Not checked: a photo of several tiles and two views at once by eye.
+
 ## Not working, or not checked
 
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the

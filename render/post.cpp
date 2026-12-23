@@ -371,10 +371,14 @@ void Post::BeginScene(int width, int height, const float clearColor[4]) {
     width_ = width;
     height_ = height;
   }
+  // [storeresolve] The frame before's asks teach this frame; this frame asks anew.
+  for (int i = 0; i < askedCount_; ++i) learned_[i] = asked_[i];
+  learnedCount_ = askedCount_, askedCount_ = 0, passNumber_ = 0, justCopied_ = false;
   gfx::PassDesc pass;
   pass.color = drawn_ ? drawn_ : color_;
   pass.depth = depth_;
   std::memcpy(pass.clearValue, clearColor, sizeof pass.clearValue);
+  pass.resolve = StoreResolveOf();  // [storeresolve]
   device_->BeginPass(pass);
 }
 
@@ -383,13 +387,35 @@ void Post::ContinueScene() {
   pass.color = drawn_ ? drawn_ : color_;
   pass.depth = depth_;
   pass.clearColor = pass.clearDepth = false;
+  pass.resolve = StoreResolveOf();  // [storeresolve]
   device_->BeginPass(pass);
+}
+
+// [storeresolve] The resolve at the store of the scene pass begun now: none without the device's StoreResolve or without a
+// multi-sample picture; the frame before's ask for the pass of this number; never for the pass after a copy (it reads it).
+gfx::Texture Post::StoreResolveOf() {
+  if (!device_->StoreResolve() || !drawn_) return {};
+  ++passNumber_;
+  if (justCopied_)
+    justCopied_ = false;
+  else
+    for (int i = 0; i < learnedCount_; ++i)
+      if (learned_[i].pass == passNumber_) return learned_[i].picture == Copied::Final ? color_ : behind_;  // (this view's own)
+  return {};
+}
+
+// [storeresolve] A copy of the picture as it is, asked after the scene pass just ended (the pass of passNumber_).
+void Post::NoteCopyAt(Copied picture) {
+  if (!device_->StoreResolve() || askedCount_ == kPassCopies) return;
+  asked_[askedCount_++] = PassCopy{passNumber_, picture};
 }
 
 bool Post::CopyBehind() {
   if (!behind_) return false;
   if (drawn_) {
+    NoteCopyAt(Copied::Copy);  // [storeresolve]
     device_->Resolve(drawn_, behind_);
+    justCopied_ = true;  // [storeresolve] (the pass after this reads the copy: it does not resolve into it)
     return true;
   }
   if (device_->SupportsTextureCopy() && device_->CopyTexture(color_, behind_)) return true;
@@ -592,10 +618,12 @@ void Post::BeginColorOnly() {
   gfx::PassDesc pass;
   pass.color = drawn_ ? drawn_ : color_;
   pass.clearColor = pass.clearDepth = false;
+  pass.resolve = StoreResolveOf();  // [storeresolve]
   device_->BeginPass(pass);
 }
 
 void Post::Present(const View& view, Upscaler* upscaler, int screenWidth, int screenHeight) {
+  if (drawn_) NoteCopyAt(Copied::Final);  // [storeresolve] (where the device can, the scene pass just ended resolved it at its store)
   if (drawn_) device_->Resolve(drawn_, color_);
   // (brought up by FSR 3 this frame: its picture at the screen's size is finished, and FSR 1 is not run)
   const bool upscaled = upscaledNow_ && upscaled_ && !shown;
