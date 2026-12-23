@@ -539,6 +539,27 @@ Not checked: a picture of these screens in a
 window; the builds of Windows and Linux; Cmd pressed in these runs (that the engine takes it as Ctrl is
 `ui/tests/sdl_input.lua`'s, not run here).
 
+## The sun's far shadow cascades kept on a Mac
+
+22 and 23 December 2026, issue 31. Measured on a MacBook Pro 14-inch with an Apple M5 chip (10-core CPU: 4 performance
+and 6 efficiency cores, 10-core GPU), 24 GB, macOS 27.0.1, by Metal, the Remastered look, MSAA 4, 1512x949, a recorded
+skirmish on Seton's Clutch replayed in a window: a frame on the pause costs the card 6.6-7.0 ms, and the sun's shadows
+about 1.8 ms of it across their three cascades (4096 at Shadow Quality High). His `[cardcost]` keep of the far cascades
+(`World::shadowKeep`, `render/shadows.h`'s `keepEvery`; the viewer's `--shadow-keep <n>`) was built and off in the game:
+`World::shadowKeep` stood at 0.
+
+This fork starts a Mac at 2: the lines added at the top of `World::World` (`render/world.cpp`, under `__APPLE__`). The
+nearest cascade is drawn every frame as before; each farther one is drawn anew every second frame, in turn, and kept in
+between while it still serves (the sun unmoved and the cascade still covering what the nearer one sees), the map drawn
+again the moment either stops holding (his own checks in `Shadows::Place`). A unit moving far off casts its shadow where it
+stood a frame before, as his comment at the field says. What is set after construction keeps its way: the viewer's
+`--shadow-keep 0` draws every cascade every frame again. Windows and Linux start at 0 as before.
+
+Measured by the fork's builds in turn with the installed build of the fork's `main` (three runs each on 22 December; the
+card's ms a frame on the pause, the least of a run's seconds): 6.64-6.69 against 6.40-6.45, 5 %. Together with the change
+of the next section, three and more runs on 23 December: the frame 0.6-0.8 ms shorter, 9-11 %. Not checked: a heavy battle
+(the replay has none); shadows by eye in play on other maps.
+
 ## Not working, or not checked
 
 - **The world was white in a game** in the build of the parent's `main` at `45d29fda`, with the original look and the

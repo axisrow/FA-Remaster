@@ -641,6 +641,7 @@ class World {
   // a unit moving far off casts where it stood a frame or so before. 0 (or 1): every cascade every frame. Viewer
   // --shadow-keep <n>.
   int shadowKeep = 0;
+  // On a Mac of this fork the constructor starts it at 2 (render/world.cpp; docs/macos-fork.md, the sun's far shadow cascades).
   // [shadowstep] The sun's shadow cascades' sizes from a ladder as the camera zooms, each kept while it still serves
   // (shadows.h, Shadows::zoomSteps): the shadows stand still while zooming, but for a step now and then. On by default;
   // viewer --shadow-zoom-smooth: off (as wide as the zoom asks every frame, as before).

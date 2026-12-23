@@ -106,6 +106,12 @@ World::World(gfx::Device* device, const moho::Vfs* vfs)
       leaves(device),  // [seasons]
       sunlight(device),  // [sunlight]
       streams(device, &textures) {  // [stream]
+#if defined(__APPLE__)
+  // Of this fork (docs/macos-fork.md, the sun's far shadow cascades kept): a Mac starts with the far cascades kept, the
+  // shadow pass being a quarter of the frame's card time there (issue 31, measured on an M5). What is set after construction
+  // has its way still: the viewer's --shadow-keep, a check.
+  shadowKeep = 2;
+#endif
   particles.rampGlow = [this](const std::string& ramp) { return lights.RampGlow(ramp); };  // (what is hot: lit smoke's fires, heat shimmer)
   // (movement dust: how each kind of unit moves, from its blueprint)
   dust.readBlueprint = [this](const std::string& id, BpValue* out) {

@@ -790,6 +790,7 @@
 //           or only what can cast a shadow onto what the camera sees (World::shadowFit, the default; the same picture)
 // --shadow-keep <n>  [cardcost] the sun's far shadow cascades drawn anew every n-th frame, in turn, kept in between while
 //           they serve (World::shadowKeep, shadows.h's Shadows::keepEvery); 0 or 1: every frame (the default)
+//           (on a Mac of this fork the world starts at 2: docs/macos-fork.md, the sun's far shadow cascades kept)
 // --shadow-zoom-smooth  [shadowstep] the sun's shadow cascades as wide as the zoom asks every frame (as before), not on a
 //           ladder of sizes kept while they serve (World::shadowZoomSteps, shadows.h's Shadows::zoomSteps; the default)
 // --no-ray-refit, --ray-refit  [cardcost] the ray tracing scene built anew every frame (as before), or refitted where only
