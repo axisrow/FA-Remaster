@@ -152,6 +152,17 @@ class Post {
   int finishedWidth_ = 0, finishedHeight_ = 0;
   gfx::Texture ldr_;  // the picture as a screen shows it, at the scene's size (before FSR)
   gfx::Texture color_, depth_, depthCopy_, drawn_, behind_;
+  // [storeresolve] The resolve a scene pass makes at its store (PassDesc::resolve) where the device can: the frame before asked
+  // for a copy of the picture right after the scene pass of this number (CopyBehind, Present's resolve). The pass begun
+  // right after a copy never resolves: it reads that copy. A frame that asks elsewhere gets Resolve as before.
+  enum class Copied { Copy, Final };  // the copy (behind_) or the final picture (color_): of this view, when it is asked for
+  gfx::Texture StoreResolveOf();
+  void NoteCopyAt(Copied picture);
+  struct PassCopy { int pass; Copied picture; };
+  static constexpr int kPassCopies = 8;
+  PassCopy asked_[kPassCopies], learned_[kPassCopies];  // this frame's asks; the frame before's
+  int askedCount_ = 0, learnedCount_ = 0, passNumber_ = 0;
+  bool justCopied_ = false;
   static constexpr int kGlowSteps = 5;
   gfx::Pipeline glowDown_, glowUp_;
   gfx::Texture glowSteps_[kGlowSteps], black_;
