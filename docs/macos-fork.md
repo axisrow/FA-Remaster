@@ -571,10 +571,12 @@ Now the pass that drew makes the copy where it stores (`PassDesc::resolve`, `Dev
 `[storeresolve]` in `render/gfx.h`, `post.cpp`, `bg_load.h` and `gfx_metal.mm`): the samples leave the card's tiles
 averaged, none loaded again. The pass is known one frame ahead only, for a copy is asked for after the pass that drew; so
 `Post` remembers after which scene pass of a frame each copy was asked, and the frame after gives that pass its resolve at
-its store. Nothing depends on the remembering: `MetalDevice::Resolve` finds its work done only when the pass just ended
-really resolved that very pair, a pass that draws into the multi-sample picture again makes that copy stale, and a frame
-that asks elsewhere gets the pass of its own, as before. Direct3D 12 and Vulkan do not change: `StoreResolve` is false
-there and `Post` asks nothing.
+its store. Nothing depends on the remembering: `MetalDevice::Resolve` finds its work done only when the multi-sample
+picture was really resolved into that very target at the store of the last pass that drew into it (passes into other
+targets in between leave it so), a pass that draws into the multi-sample picture again makes that copy stale, and a frame
+that asks elsewhere gets the pass of its own, as before. A pass that is paused and resumed in its middle (an upload, a
+mark) resolves at the end of each of its encoders: the same picture written once more, nothing else. Direct3D 12 and
+Vulkan do not change: `StoreResolve` is false there and `Post` asks nothing.
 
 Measured on 22 December 2026, three runs in turn with the installed build (the least of a run's seconds, the card's ms a
 frame on the pause): 6.62-6.87 against 6.30-6.34, 5 %. The pictures are the same: the replay's fingerprint check, and
