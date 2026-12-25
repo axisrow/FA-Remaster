@@ -2211,48 +2211,46 @@ void MeshRenderer::BuildRows(Entry* entry, float* rows) {
   }
 }
 
-MeshRenderer::Entry MeshRenderer::MakeEntry(const Model* model, const Mat4& world, Vec3 teamColor, float built, const Vec3* tint,
-                                            const float* treads) const {
-  Entry e;
-  e.model = model;
+// Build directly in the list. AddFrame can append thousands of these in one view.
+MeshRenderer::Entry::Entry(const Model* model, const Mat4& world, Vec3 teamColor, float built, const Vec3* tint, const float* treads)
+    : model(model) {
   // the model's bounding sphere in the world (the matrix is a rotation with one scale)
-  const Vec3 centre = (model->boundsMin + model->boundsMax) * 0.5f;
+  const Vec3 middle = (model->boundsMin + model->boundsMax) * 0.5f;
   const float scale = std::sqrt(world.m[0][0] * world.m[0][0] + world.m[1][0] * world.m[1][0] + world.m[2][0] * world.m[2][0]);
-  e.radius = Length(model->boundsMax - model->boundsMin) * 0.5f * scale;
-  const Vec4 c = world * Vec4{centre.x, centre.y, centre.z, 1};
-  e.centre = {c.x, c.y, c.z};
+  radius = Length(model->boundsMax - model->boundsMin) * 0.5f * scale;
+  const Vec4 c = world * Vec4{middle.x, middle.y, middle.z, 1};
+  centre = {c.x, c.y, c.z};
   for (int k = 0; k < 4; ++k) {
-    e.instance.row0[k] = world.m[0][k];
-    e.instance.row1[k] = world.m[1][k];
-    e.instance.row2[k] = world.m[2][k];
+    instance.row0[k] = world.m[0][k];
+    instance.row1[k] = world.m[1][k];
+    instance.row2[k] = world.m[2][k];
   }
-  e.instance.color[0] = teamColor.x;
-  e.instance.color[1] = teamColor.y;
-  e.instance.color[2] = teamColor.z;
-  e.instance.color[3] = built;
-  e.instance.bones[0] = -1;
-  e.instance.wear[0] = -1;  // (no marks, no wear, the weather's snow: unit_wear.h)
-  e.instance.wear[1] = 0;
-  e.instance.wear[2] = 0;
-  e.instance.wear[3] = -1;
-  e.instance.bones[1] = tint ? tint->x : 0;
-  e.instance.bones[2] = tint ? tint->y : 0;
-  e.instance.bones[3] = tint ? tint->z : 0;
+  instance.color[0] = teamColor.x;
+  instance.color[1] = teamColor.y;
+  instance.color[2] = teamColor.z;
+  instance.color[3] = built;
+  instance.bones[0] = -1;
+  instance.wear[0] = -1;  // (no marks, no wear, the weather's snow: unit_wear.h)
+  instance.wear[1] = 0;
+  instance.wear[2] = 0;
+  instance.wear[3] = -1;
+  instance.bones[1] = tint ? tint->x : 0;
+  instance.bones[2] = tint ? tint->y : 0;
+  instance.bones[3] = tint ? tint->z : 0;
   if (treads) {  // (marked by y -1, which no tint has; the amounts kept small, the texture repeats)
-    e.instance.bones[1] = -1;
+    instance.bones[1] = -1;
     const float left = treads[0] * model->treadPace, right = treads[1] * model->treadPace;  // [treadpace]
-    e.instance.bones[2] = left - std::floor(left);
-    e.instance.bones[3] = right - std::floor(right);
+    instance.bones[2] = left - std::floor(left);
+    instance.bones[3] = right - std::floor(right);
   }
-  e.sizeRadius = e.radius;
-  for (const ModelLod& lod : model->lods) e.flags |= lod.glass ? kHasGlass : kHasSolid;
-  return e;
+  sizeRadius = radius;
+  for (const ModelLod& lod : model->lods) flags |= lod.glass ? kHasGlass : kHasSolid;
 }
 
 void MeshRenderer::Add(const Model* model, const Mat4& world, Vec3 teamColor, float built, const Pose* pose, const Vec3* tint,
                        const float* treads, uint32_t key) {
   if (!model || !model->ok) return;
-  Entry e = MakeEntry(model, world, teamColor, built, tint, treads);
+  Entry& e = entries_.emplace_back(model, world, teamColor, built, tint, treads);
   e.key = key;
   if (factory_flow::on && built < .999f && key) {  // [factoryflow] a product carried on a Cybran land deck: its frame there in its snow's place
     const auto grip = factory_flow::cargo80::load.find(key);
@@ -2275,13 +2273,13 @@ void MeshRenderer::Add(const Model* model, const Mat4& world, Vec3 teamColor, fl
     e.flags |= kPosed;
     e.radius *= 1.25f;  // parts swing out of the rest pose's bounds
   }
-  Push(e);
+  PushCull(e);
 }
 
 void MeshRenderer::AddShell(const Model* shell, const Mat4& world, const std::vector<Vec4>& hits) {
   if (!shell || !shell->ok || hits.empty()) return;
-  Entry e = MakeEntry(shell, world, {0, 0, 0}, 1, nullptr);
-  Push(e);
+  const Entry& e = entries_.emplace_back(shell, world, Vec3{0, 0, 0}, 1, nullptr);
+  PushCull(e);
   shellHits_.push_back({entries_.size() - 1, hits});
 }
 
@@ -2350,7 +2348,7 @@ void MeshRenderer::ClearGroup(uint32_t group) {
 
 void MeshRenderer::AddToGroup(uint32_t group, const Model* model, const Mat4& world) {
   if (!model || !model->ok) return;
-  Entry e = MakeEntry(model, world, {1, 1, 1}, 1, nullptr);
+  Entry e(model, world, {1, 1, 1}, 1, nullptr);
   e.scenery = true;
   e.flags |= kScenery;
   Group& g = groups_[group];

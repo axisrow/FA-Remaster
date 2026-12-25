@@ -142,6 +142,9 @@ class Water {
   // ClearAfloat), the nearest 64 to the eye used. The foam is left out only under them, so that a rock keeps its band.
   void ClearAfloat() { afloat_.clear(); }
   auto UnitState() { return std::tie(afloat_); }  // [unitwork] (all that AddAfloat changes)
+  bool MayFloat(float bottom, float top) const {
+    return map_ && map_->water.present && !(bottom > map_->water.elevation + 0.3f || top < map_->water.elevation - 1.0f);
+  }
   void AddAfloat(Vec3 position, const Quat& orientation, Vec3 lo, Vec3 hi);
 
  private:

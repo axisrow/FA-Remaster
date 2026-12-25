@@ -7,6 +7,7 @@
 // everything, pixel for pixel, their grey parts in the army's colour. All symbols a game uses are
 // kept in one texture, so a whole army's are one draw call.
 #pragma once
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <string>
@@ -73,6 +74,9 @@ class StrategicIcons {
   // `blip`: the unit is known by radar alone: its symbol at any distance, without its detail unless
   // `known` (the army has seen it before and knows what it is).
   void Add(const Kind* kind, Vec3 position, Vec3 color, bool selected = false, bool blip = false, bool known = false);
+  // A unit's icon, bars and outline use the same height sample while its position and ground stay unchanged.
+  void AddAtZoom(const Kind* kind, Vec3 position, Vec3 color, float zoom, bool selected, bool blip, bool known);
+  float ComeInAtZoom(const Kind* kind, float zoom) const;
   // [iconzoom] (Chris's second test, 2026-11-04: "drones seem to be faded their icons at certain viewing distance then pop
   // to full color at others") Where a unit at that place stands against its kind's fadeIn, as the original measures it
   // (CWldSession::RenderStrategicIcons 0x85c6a1..0x85c6e0): the width of the world the view spans at the depth (along the
@@ -187,6 +191,7 @@ class StrategicIcons {
   std::unordered_map<std::string, Said> said_;
 
   View view_;
+  float tanHalfFov_ = std::tan(view_.fovY * 0.5f);  // only the tangent, to preserve Measure's rounding
   float pixel_ = 1;  // this frame's scale
   std::vector<Listed> listed_, marks_, under_;
   std::vector<uint32_t> order_;

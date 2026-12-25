@@ -281,9 +281,8 @@ void Ripples::AddShot(uint32_t id, Vec3 p, bool stopped, float size) {
 }
 
 void Ripples::AddHull(uint32_t id, Vec3 position, const Quat& orientation, Vec3 lo, Vec3 hi, bool ship) {
-  if (!on_ || side_ || !haveWater_ || !map_) return;
   const float bottom = position.y + lo.y, top = position.y + hi.y;
-  if (bottom > level_ + 6 || top < level_ - 2) return;  // (high above the water, or deep under it)
+  if (!MayTouch(bottom, top)) return;  // (high above the water, or deep under it)
   if (map_->Height(position.x, position.z) >= level_ - 0.02f) return;  // (on dry land: most units, not looked up)
   // [shipwaves] a ship afloat: the waves it draws after it, and none of the bumps below
   ship = ship && shipWaves && waves.Usable();

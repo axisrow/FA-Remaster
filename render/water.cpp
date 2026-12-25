@@ -1903,10 +1903,8 @@ bool Water::Load(const MapData* map, std::string* error) {
 void Water::Draw(const View& view) { DrawWith(view, nullptr, {}, {}); }
 
 void Water::AddAfloat(Vec3 position, const Quat& orientation, Vec3 lo, Vec3 hi) {
-  if (!map_ || !map_->water.present) return;
+  if (!MayFloat(position.y + lo.y, position.y + hi.y)) return;
   const float level = map_->water.elevation;
-  // (in the water: reaching down to it, and not deep under it; and over water deep enough to float in)
-  if (position.y + lo.y > level + 0.3f || position.y + hi.y < level - 1.0f) return;
   const Vec3 middle = position + Rotate(orientation, (lo + hi) * 0.5f);
   if (map_->Height(middle.x, middle.z) > level - 0.6f) return;
   Vec3 forward = Rotate(orientation, {0, 0, 1});

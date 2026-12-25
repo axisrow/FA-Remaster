@@ -736,6 +736,7 @@ void World::RestartGame() {
   unitModels_.clear();
   unitKinds_.clear();  // [unitkinds]
   meshNames_.clear();  // [meshnames]
+  personalLooks_.clear();
   shotModels_.clear();
   effects.ForgetShotKinds();  // [shotlight]
   entityModels_.clear();
@@ -982,6 +983,7 @@ void World::SetLooks(const std::vector<BlueprintLook>& looks) {
   unitModels_.clear();
   unitKinds_.clear();  // [unitkinds]
   meshNames_.clear();  // [meshnames]
+  personalLooks_.clear();
   shotModels_.clear();
   effects.ForgetShotKinds();  // [shotlight]
   entityModels_.clear();
@@ -1378,12 +1380,15 @@ void World::TiltTo(float slopeX, float slopeZ, Quat* orientation) {
   *orientation = Mul(tilt, *orientation);
 }
 
-void World::MarkOutline(const Model* model, Vec3 position, Vec3 color, bool building, uint32_t id, const StrategicIcons::Kind* kind) {
+void World::MarkOutline(const Model* model, Vec3 position, Vec3 color, bool building, uint32_t id, const StrategicIcons::Kind* kind,
+                        const float* measuredZoom) {
   if (!outlinesNow_ || !model || !model->ok) return;
   // (giving way to its strategic icon as that comes in, by the icons' own rule, StrategicIcons::Add)
-  const float away = Length(position - view.eye);
   float icon = 0;
-  if (iconsOn && kind && kind->icon >= 0) icon = icons.ComeIn(kind, position);  // ([iconzoom] as StrategicIcons::Add)
+  if (iconsOn && kind && kind->icon >= 0)
+    icon = measuredZoom ? icons.ComeInAtZoom(kind, *measuredZoom) : icons.ComeIn(kind, position);
+  if (icon >= 1) return;  // Strength is zero, so Mark and MarkLast do nothing.
+  const float away = Length(position - view.eye);
   const float radius = Length(model->boundsMax - model->boundsMin) * 0.5f * model->scale;
   meshes.MarkLast(model, outlines.Mark(color, building, id, outlines.Strength(radius, away, camera.fovY, icon)));
 }
@@ -4860,37 +4865,57 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
      // place on the model at rest, where the shield's lattice is painted), for the lattice to light there
     std::vector<Effects::MovedOut> hits;
     effects.TakeHits(&hits);
+    // Frame::units is in id order. Also handle unordered frames from test stands and custom hosts.
+    const bool sorted = hits.size() > 1 &&
+        std::any_of(hits.begin(), hits.end(), [](const auto& h) { return h.entity != 0xffffffffu; }) &&
+        std::is_sorted(frame.units.begin(), frame.units.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    auto isUnit = [&](uint32_t id) {
+      if (!sorted) return std::any_of(frame.units.begin(), frame.units.end(), [id](const FrameUnit& u) { return u.id == id; });
+      const auto it = std::lower_bound(frame.units.begin(), frame.units.end(), id,
+                                       [](const FrameUnit& u, uint32_t wanted) { return u.id < wanted; });
+      return it != frame.units.end() && it->id == id;
+    };
+    // Discover eligible shields while handling the first real hit. Keep frame order for ties, and
+    // test reach only AFTER choosing the nearest unit, even if a larger shield is in range.
+    std::vector<const FrameUnit*> targets;
+    bool listed = false;
     for (const Effects::MovedOut& moved : hits) {
       // ([stephit] not an effect made on a unit: the footfall dust of a walking unit is made on the unit and moved out
       // to its foot as a shield's hit sparks are moved out to the hit (unit.lua, OnAnimCollision), and each step of a
       // mod's walker with a personal shield lit the shield: Chris's test of 2026-11-13, "its registering his steps as
       // hits causing shield to flicker". A shield's hit effects are made on the shield's own impact entity.)
-      if (moved.entity != 0xffffffff &&
-          std::any_of(frame.units.begin(), frame.units.end(), [&](const FrameUnit& u) { return u.id == moved.entity; })) {
+      if (moved.entity != 0xffffffffu && isUnit(moved.entity)) {
         if (getenv("MOHO64_DEBUG_SHIELDHITS")) printf("render: shield hits: an effect moved out on unit %u is no hit\n", moved.entity);  // (checks)
         continue;
       }
       const Vec3 hit = moved.at;
       const FrameUnit* best = nullptr;
       float nearest = 1e30f, bestReach = 12;
-      for (const FrameUnit& u : frame.units) {
-        if (u.dead || !u.Seen() || u.blueprint >= frame.blueprints->size()) continue;
-        // (a personal shield: the script has set a shield's mesh on the unit, or the unit's blueprint has
-        // a look of its own for one, Display.PersonalShield)
-        const bool personal0 = (MeshName(frame, u.mesh) & 2) != 0;  // [meshnames]
-        bool personal = personal0;
-        const std::string& id = (*frame.blueprints)[u.blueprint];
-        if (!personal && u.hasShield && !id.empty()) personal = models.PersonalShield(id).any;
-        if (!personal) continue;
+      auto consider = [&](const FrameUnit& u) {
         const float d = Length(hit - Vec3{u.position[0], u.position[1], u.position[2]});
-        if (d >= nearest) continue;
+        if (d >= nearest) return;
         // (a big unit is hit far from its middle: within its own size of it, at least 12)
         float reach = 12;
+        const std::string& id = (*frame.blueprints)[u.blueprint];
         if (!id.empty()) {
-          const Model* m = models.Unit(id);
+          // A cold lookup must not set KnownModel::known: the first draw still has to warm the debris.
+          const Model* m = u.blueprint < unitModels_.size() && unitModels_[u.blueprint].known
+                               ? unitModels_[u.blueprint].model : models.Unit(id);
           if (m && m->ok) reach = std::max(reach, Length(m->boundsMax - m->boundsMin) * 0.5f * m->scale * 1.2f);
         }
         nearest = d, best = &u, bestReach = reach;
+      };
+      if (listed) {
+        for (const FrameUnit* u : targets) consider(*u);
+      } else {
+        for (const FrameUnit& u : frame.units) {
+          if (u.dead || !u.Seen() || (!u.mesh && !u.hasShield) || u.blueprint >= frame.blueprints->size()) continue;
+          if (!(MeshName(frame, u.mesh) & 2) &&
+              !(u.hasShield && !(*frame.blueprints)[u.blueprint].empty() && PersonalLook(frame, u.blueprint).any)) continue;
+          if (hits.size() > 1) targets.push_back(&u);
+          consider(u);
+        }
+        listed = true;
       }
       if (!best || nearest > bestReach) continue;  // (a bubble's hit, or one far from any)
       const Quat turn{best->orientation[0], best->orientation[1], best->orientation[2], best->orientation[3]};
@@ -4950,9 +4975,22 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
   };
   stealthFields_.clear();
   cloakedNow_ = 0;
-  if (stealthLook && look == Look::Modern)
+  const bool veils = stealthLook && look == Look::Modern;  // the original look draws nothing for radar stealth
+  if (veils)
     for (const FrameUnit& u : frame.units)
       if (!u.dead && u.stealthField > 0 && ourSide(u)) stealthFields_.push_back({u.position[0], u.position[2], u.stealthField});
+  stealthRows_.Build(stealthFields_);
+  // All bars in the view use this basis. Keep the divide before multiplying by distance for the same rounding.
+  float barScale = 0;
+  Vec3 barDirection;
+  if (!frame.units.empty() && (lifeBars || workBars)) {
+    barScale = 2 * std::tan(camera.fovY * 0.5f) / static_cast<float>(std::max(screenHeight_, 1));
+    Vec3 right, up, back;
+    camera.Axes(&right, &up, &back);
+    barDirection = {-up.x, 0, -up.z};  // straight down the screen, even for bars at its sides
+    const float flat = Length(barDirection);
+    barDirection = flat > 1e-3f ? barDirection * (1 / flat) : Vec3{0, 0, 1};
+  }
   BeginUnits(frame);  // [unitwork]
   for (const FrameUnit& u : frame.units) {
     if (u.recon == 0xff) noFocus = true;
@@ -5049,12 +5087,20 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
     }
     if (!u.Seen() && !blip && !remembered) continue;
     if (OutsidePlayable(position.x, position.z)) continue;  // (beyond the part of the map that can be played now)
+    const bool isSelected = !blueprint.empty() && !selected.empty() && selected.count(u.id) != 0;
+    const StrategicIcons::Kind* kind = nullptr;
+    float zoom = 0;
+    bool measured = false;
     if (!blueprint.empty()) {  // its strategic icon, when it is far enough away
       if (u.blueprint >= iconKinds_.size()) iconKinds_.resize(frame.blueprints->size(), nullptr);
-      const StrategicIcons::Kind*& kind = iconKinds_[u.blueprint];
-      if (!kind) kind = icons.ForBlueprint(models.UnitBlueprintPath(blueprint));
-      const bool isSelected = !selected.empty() && selected.count(u.id) != 0;
-      icons.Add(kind, position, blip && !known ? color : IconColor(u.Army(), color), isSelected, blip, known);
+      const StrategicIcons::Kind*& cached = iconKinds_[u.blueprint];
+      if (!cached) cached = icons.ForBlueprint(models.UnitBlueprintPath(blueprint));
+      kind = cached;
+      if (kind->icon >= 0) {
+        zoom = icons.Measure(position);
+        measured = true;
+        icons.AddAtZoom(kind, position, blip && !known ? color : IconColor(u.Army(), color), zoom, isSelected, blip, known);
+      }
       const Model* bracketed = (isSelected || u.id == hover) && !blip
                                    ? Known(unitModels_, u.blueprint, frame.blueprints->size(), [&] { return models.Unit(blueprint); })
                                    : nullptr;
@@ -5077,7 +5123,10 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
                              : Known(unitModels_, u.blueprint, frame.blueprints->size(), [&] { return models.Unit(blueprint); });
     if (freshModel && debrisWarm_ && model) debris.Warm(model);  // [groundfix] (a kind first drawn: where its paint glows, read ahead)
     // [underfoot] a structure standing or being built (seen, or as last seen): the map's decor under it taken away
-    if (building && model && model->ok && lift.On()) LevelUnder(u.id, model, position, orientation);  // [lift]
+    if (building && model && model->ok && lift.On()) {
+      LevelUnder(u.id, model, position, orientation);
+      measured = false;  // [lift] The ground under this unit may have changed.
+    }
     if (building && model) ClearUnderStructure(u.id, model, position, orientation);
     // Its bars, as the original draws them (Chris's pictures of it, 2026-10-13): the life bar under
     // the unit, about as wide as the unit, black with a filling that is green, yellow at middling
@@ -5103,39 +5152,25 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
     }
     // [fogwar] (a remembered one: no bars at all - Chris in the original, 2026-11-03: a remembered enemy structure under the
     // fog shows no life bar, only its name and owner on hover; its work and its shield are not the army's to know either)
-    const float health = photo ? photo->health : u.health, maxHealth = photo ? photo->maxHealth : u.maxHealth;
-    if (!blip && !blueprint.empty() && (u.Seen() || photo) && !allHidden) {
-      // (the kind as looked up once for the blueprint above, where it was found)
-      const StrategicIcons::Kind* kind = u.blueprint < iconKinds_.size() ? iconKinds_[u.blueprint] : nullptr;
-      if (!kind) kind = icons.ForBlueprint(models.UnitBlueprintPath(blueprint));
-      const bool own = focusArmy < 0 || static_cast<int>((u.id >> 20) & 0xff) == focusArmy;
-      const float away = Length(position - view.eye);
-      const bool isSelected = !selected.empty() && selected.count(u.id) != 0;
-      const uint32_t army = (u.id >> 20) & 0xff;
-      const bool friendly = own || (army < 64 && ((alliedArmies >> army) & 1) != 0);
-      const bool life = lifeBars && !photo && maxHealth > 0 && (friendly || lifeBarsOnEnemies) && (isSelected || u.id == hover || icons.Measure(position) < kind->fadeIn * 0.9f);  // ([iconzoom] as the icons)
+    if (!blip && kind && u.Seen() && !photo && !allHidden) {
+      const bool own = focusArmy < 0 || static_cast<int>(u.Army()) == focusArmy;
+      const bool friendly = ourSide(u);
+      const bool life = lifeBars && u.maxHealth > 0 && (friendly || lifeBarsOnEnemies) &&
+                        (isSelected || u.id == hover || (measured ? zoom : icons.Measure(position)) < kind->fadeIn * 0.9f);  // [iconzoom]
       // (a firing cycle only on the unit under the mouse or selected: Chris, 2026-10-14, the Summit's
       // reload bar "should only show if I put my cursor over it instead of at all times")
-      const bool work = workBars && own && !photo && u.workProgress > 0 && u.workProgress < 1 && (!kind->fireClock || isSelected || u.id == hover);
+      const bool work = workBars && own && u.workProgress > 0 && u.workProgress < 1 && (!kind->fireClock || isSelected || u.id == hover);
       if (life || work) {
         // (the size, height and place the unit's blueprint gives its life bar, in world units: the bar
         // lies that far from the unit's middle down the screen, along the ground)
-        const float perPixel = std::max(2 * std::tan(camera.fovY * 0.5f) / static_cast<float>(std::max(screenHeight_, 1)) * away, 1e-5f);
-        // (straight down the screen for every unit, wherever in the picture it stands: against the
-        // camera's up, along the ground. Toward the eye itself would pull the bars of units at the
-        // picture's sides inward, off their units.)
-        Vec3 right, up, back;
-        camera.Axes(&right, &up, &back);
-        Vec3 toEye{-up.x, 0, -up.z};
-        const float flat = Length(toEye);
-        toEye = flat > 1e-3f ? toEye * (1 / flat) : Vec3{0, 0, 1};
-        const Vec3 at = position + toEye * kind->lifeBarOffset;
+        const float perPixel = std::max(barScale * Length(position - view.eye), 1e-5f);
+        const Vec3 at = position + barDirection * kind->lifeBarOffset;
         const float wide = std::clamp(kind->lifeBarSize / perPixel, 10.0f, 900.0f);
         const float thick = std::clamp(std::floor(kind->lifeBarHeight / perPixel + 0.5f), 3.0f, 14.0f);
         // (the life bar, under it the shield's where the unit has one up, under that its work)
-        const bool shield = life && !photo && (u.hasShield || u.shieldRatio > 0);  // (down: an empty bar)
+        const bool shield = life && (u.hasShield || u.shieldRatio > 0);  // (down: an empty bar)
         const size_t before = icons.BarCount();
-        if (life) icons.AddBar(at, health / maxHealth, wide, 0, 0, thick);
+        if (life) icons.AddBar(at, u.health / u.maxHealth, wide, 0, 0, thick);
         if (shield) icons.AddBar(at, u.shieldRatio, wide, 2, thick, thick);
         if (work) icons.AddBar(at, u.workProgress, wide, 1, (life ? thick : 0) + (shield ? thick : 0), thick);
         // (a unit in the life bars' list: where its name would go)
@@ -5150,7 +5185,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       // centre as the icon's, whether the icon is drawn or not: the interface session's reading), not above its top)
       // (a toggle counts only on a finished unit: one still under construction has not had its shield switched on yet,
       // which is no switch a player put off - every shielded unit in a factory's bay carried the mark)
-      if (workBars && (own || (friendly && pauseMarksOnAllies)) && !photo && (u.paused || (u.ToggledOff() && fractionComplete >= 1 && !u.beingBuilt))) {
+      if (workBars && (own || (friendly && pauseMarksOnAllies)) && (u.paused || (u.ToggledOff() && fractionComplete >= 1 && !u.beingBuilt))) {
         if (pauseMark_ == -2) pauseMark_ = icons.MarkIcon("pause");
         if (pauseMarkAtIcon) {
           icons.AddMark(pauseMark_, position, 0);
@@ -5230,23 +5265,25 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
         belt = machinery.PoseUnit(u, *model, drawAt, drawTurn, UnitFaction(blueprint), &pose);
       // a personal shield: the script has set a shield's mesh on the unit (the name says so; FAF
       // sets other meshes on units too)
-      bool shielded = false;
-      if (fractionComplete >= 1 && u.Seen()) shielded = (MeshName(frame, u.mesh) & 2) != 0;  // [meshnames]
+      const bool needsMesh = u.mesh && fractionComplete >= 1 && (u.Seen() || (cloakLook && !asRemembered));
+      const uint8_t meshFlags = needsMesh ? MeshName(frame, u.mesh) : 0;  // [meshnames]
+      bool shielded = u.Seen() && (meshFlags & 2) != 0;
       // (a shield's last hit, within the second it shows: its age rides on what is built, 3 and a
       // little more, and where it struck on the place a ghost's tint has, which a shielded unit has not)
       // (a mod's own look for its personal shield, Display.PersonalShield: only round its hits, and on a
       // capsule round the unit instead of along its outline)
       const PersonalShieldLook* own = nullptr;
       if ((shielded || u.hasShield) && !blueprint.empty() && !asRemembered) {  // ([fogwar] not on a remembered one)
-        const PersonalShieldLook& look = models.PersonalShield(blueprint);
+        const PersonalShieldLook& look = PersonalLook(frame, u.blueprint);
         if (look.any) own = &look;
       }
-      auto hits = shieldHits_.find(u.id);
+      // Only a shield mesh or a custom shield can consume the hit list.
+      const auto hits = (shielded || own) && !shieldHits_.empty() ? shieldHits_.find(u.id) : shieldHits_.end();
       const ShieldHit* latest = hits == shieldHits_.end() || hits->second.empty() ? nullptr : &hits->second.back();
       const double latestAge = latest ? clock_ - latest->clock : 2;
       // ([shieldhit] personalShieldsAtRest off, the modern look: every shield along its outline only while hit, and what
       // it shows fading with the hit - `built` 5 and a little more, MeshRenderer::Add)
-      const bool onlyHits = ShieldOnlyHits(blueprint);
+      const bool onlyHits = (shielded || (own && own->hitOnly)) && ShieldOnlyHits(blueprint);
       // [warpin] a commander warping in (warpInColours): a shield's mesh on it and no shield hanging on it (a personal
       // shield that is up has its entity, FrameUnit::hasShield; the UEF's and the Aeon's commanders' shield upgrades set
       // the very mesh their warp-in does), for the six seconds from when the mesh was first seen on it. How far it is
@@ -5286,8 +5323,7 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       }
       // [stealthlook] cloaked: the script set its cloak mesh (FAF's '<mesh>_cloak'): its body a see-through shimmer in its
       // faction's shield colour (the original's ShieldCybran for the UEF and Cybran, ShieldAeon for the Aeon and Seraphim)
-      bool cloaked = false;
-      if (cloakLook && fractionComplete >= 1 && !asRemembered) cloaked = (MeshName(frame, u.mesh) & 4) != 0;  // [meshnames]
+      const bool cloaked = cloakLook && !asRemembered && (meshFlags & 4) != 0;
       if (cloaked) {
         ++cloakedNow_;
         const std::string side = UnitFaction(blueprint);
@@ -5304,14 +5340,8 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       }
       // [stealthlook] hidden from radar (its stealth on, or within an allied stealth field), the player's side alone: a faint
       // shimmering veil a little out from its body
-      const bool veils = stealthLook && look == Look::Modern;  // (the original look draws nothing for radar stealth, as the original)
-      bool veiled = veils && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u) && (u.intelOn & 1) != 0;
-      if (veils && !veiled && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u))
-        for (const StealthField& f : stealthFields_)
-          if ((u.position[0] - f.x) * (u.position[0] - f.x) + (u.position[2] - f.z) * (u.position[2] - f.z) < f.radius * f.radius) {
-            veiled = true;
-            break;
-          }
+      const bool veiled = veils && !cloaked && !asRemembered && fractionComplete >= 1 && u.Seen() && ourSide(u) &&
+                          ((u.intelOn & 1) || (!stealthFields_.empty() && stealthRows_.Contains(stealthFields_, u.position[0], u.position[2])));
       // (its battle scars and snow: unit_wear.h; [groundfix] its dirt from the first frame it is drawn: its box from the
       // model drawn, which WatchWear, before the models are made, finds only from the next frame)
       if (cloaked) {
@@ -5332,7 +5362,8 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       // an enemy's in sight - and finished; never a building drawn as it was remembered. Before its veil: MarkLast marks
       // the model added last, and the veil, see-through, writes no outline: a veiled unit had none.)
       if (outlinesNow_ && u.Seen() && !asRemembered && fractionComplete >= 1 && !allHidden)
-        MarkOutline(model, drawAt, IconColor(u.Army(), color), building, u.id, u.blueprint < iconKinds_.size() ? iconKinds_[u.blueprint] : nullptr);
+        MarkOutline(model, drawAt, IconColor(u.Army(), color), building, u.id, kind,
+                    measured && drawAt == position ? &zoom : nullptr);
       if (veiled) {  // ([stealthlook] its veil, after its wear: Wear takes the model added last)
         // [violetveil] (a Cybran unit's: the original's violet crackle; the others' the pale cyan shimmer)
         const bool violet = violetVeil && UnitFaction(blueprint) == "cybran";
@@ -5356,32 +5387,28 @@ void World::AddFrame(const Frame& frame, const std::vector<Vec3>& armyColors) {
       // ([hulls] riding the lifted waves: off the sea where it meets the bow)
       if (surfNow_ && u.Seen() && !asRemembered && fractionComplete >= 1) ask.wants |= UnitAsk::Spray;
       // ripples where it floats, hovers or wades in the water (what the army sees)
-      if (u.Seen() && !asRemembered && !extraView) ask.wants |= UnitAsk::Ripples;
+      if (u.Seen() && !asRemembered) {
+        const float bottom = position.y + model->boundsMin.y * model->scale;
+        const float top = position.y + model->boundsMax.y * model->scale;
+        if (!extraView && water.ripples.MayTouch(bottom, top)) ask.wants |= UnitAsk::Ripples;
+        if (water.MayFloat(bottom, top)) ask.wants |= UnitAsk::Afloat;  // [floatfoam]
+      }
       if (water.ripples.shipWaves && haveMap_ && !building && !u.dead && u.fractionComplete >= 1 && std::fabs(u.position[1] - map.water.elevation) < 0.02f &&
           u.blueprint < frame.blueprints->size()) {  // [shipwaves]
         const ShipKind& kind = ShipKindOf(u.blueprint, (*frame.blueprints)[u.blueprint]);
         ask.ship = kind.rides && !kind.hover;
       }
-      // [floatfoam] (what floats, for the modern water: no foam slab under its floats)
-      if (u.Seen() && !asRemembered) ask.wants |= UnitAsk::Afloat;
       // a wake, when it goes on the water: by how far it has come since the frame before
       if (haveMap_ && map.water.present && u.Seen() && std::fabs(position.y - map.water.elevation) < 0.4f) ask.wants |= UnitAsk::Wake;
       // [hulls] a ship sunk a little into the lifted sea: where the waves meet its hull (the water's shader: the white water
       // round it, its hull under the surface hidden by the sea; ocean.h, Ocean::AddHull), its waterline as its box's
       if (riding && sunk > 0 && u.Seen() && fractionComplete >= 1) ask.wants |= UnitAsk::Hull;
       if (riding) ask.rode = rode;
-      AskUnit(ask);  // [unitwork]
-      centre = position + Rotate(orientation, (model->boundsMin + model->boundsMax) * (0.5f * model->scale));
-      radius = Length(model->boundsMax - model->boundsMin) * 0.5f * model->scale;
-      // [pick] its selection box (the original's: the top share of the mesh's box its blueprint picks, scaled; a naval factory's
-      // model reaches deep under the water and picks its top 0.15)
-      const Selection& sel = SelectionOf(u.blueprint, blueprint);
-      Vec3 lo = model->boundsMin * model->scale, hi = model->boundsMax * model->scale;
-      if (sel.top < 1) lo.y = hi.y - (hi.y - lo.y) * sel.top;
-      const float midX = (lo.x + hi.x) * 0.5f, midZ = (lo.z + hi.z) * 0.5f;
-      lo.x = midX + (lo.x - midX) * sel.scaleX, hi.x = midX + (hi.x - midX) * sel.scaleX;
-      lo.z = midZ + (lo.z - midZ) * sel.scaleZ, hi.z = midZ + (hi.z - midZ) * sel.scaleZ;
-      pickBox = true, pickLo = lo, pickHi = hi;
+      if (ask.wants) AskUnit(ask);  // [unitwork]
+      const Selection& sel = SelectionOf(u.blueprint, blueprint, model);
+      centre = position + Rotate(orientation, sel.centre);
+      radius = sel.radius;
+      pickBox = true, pickLo = sel.lo, pickHi = sel.hi;
     } else {  // not known what it is, or its files cannot be read: a box in the army's colour
       auto byte = [](float v) { return static_cast<uint32_t>(Clamp(v, 0, 1) * 255.0f); };
       draw.Box(centre, {0.4f, 0.4f, 0.4f}, 0xff000000u | byte(color.z) << 16 | byte(color.y) << 8 | byte(color.x));
@@ -7221,7 +7248,7 @@ bool World::GroundAt(float x, float y, Vec3* hit) const {
   return HitPlaneY(ray, camera.target.y, hit);
 }
 
-const World::Selection& World::SelectionOf(uint32_t blueprint, const std::string& id) {
+const World::Selection& World::SelectionOf(uint32_t blueprint, const std::string& id, const Model* model) {
   if (blueprint >= selections_.size()) selections_.resize(static_cast<size_t>(blueprint) + 1);
   Selection& s = selections_[blueprint];
   if (!s.known) {
@@ -7233,6 +7260,21 @@ const World::Selection& World::SelectionOf(uint32_t blueprint, const std::string
       s.scaleX = std::max(0.05f, static_cast<float>(bp["SelectionMeshScaleX"].NumberOr(1)));
       s.scaleZ = std::max(0.05f, static_cast<float>(bp["SelectionMeshScaleZ"].NumberOr(1)));
     }
+  }
+  // [pick] Its bounding sphere and the box cut to the top share its blueprint picks, scaled.
+  // Refresh once per view, even when the asset was changed in place since the last frame.
+  if (s.stamp != frameStamp_ || s.model != model) {
+    s.stamp = frameStamp_;
+    s.model = model;
+    s.centre = (model->boundsMin + model->boundsMax) * (0.5f * model->scale);
+    s.radius = Length(model->boundsMax - model->boundsMin) * 0.5f * model->scale;
+    Vec3 lo = model->boundsMin * model->scale, hi = model->boundsMax * model->scale;
+    if (s.top < 1) lo.y = hi.y - (hi.y - lo.y) * s.top;
+    const float midX = (lo.x + hi.x) * 0.5f, midZ = (lo.z + hi.z) * 0.5f;
+    lo.x = midX + (lo.x - midX) * s.scaleX, hi.x = midX + (hi.x - midX) * s.scaleX;
+    lo.z = midZ + (lo.z - midZ) * s.scaleZ, hi.z = midZ + (hi.z - midZ) * s.scaleZ;
+    s.lo = lo;
+    s.hi = hi;
   }
   return s;
 }
