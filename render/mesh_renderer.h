@@ -343,6 +343,8 @@ class MeshRenderer {
     uint8_t flags;
   };
   struct Entry {
+    Entry() = default;
+    Entry(const Model* model, const Mat4& world, Vec3 teamColor, float built, const Vec3* tint, const float* treads = nullptr);
     const Model* model;
     Vec3 centre;   // of its bounding sphere, in the world
     float radius;      // of the sphere it is surely inside (a posed model's is wider)
@@ -364,11 +366,9 @@ class MeshRenderer {
   // << 8 | the shadows'; 0: free), made anew by Begin from the frame's entries.
   std::vector<uint64_t> levelsBefore_;
   static size_t LevelSlot(uint32_t key, size_t room) { return (key * 0x9e3779b1u >> 7) & (room - 1); }
-  Entry MakeEntry(const Model* model, const Mat4& world, Vec3 teamColor, float built, const Vec3* tint, const float* treads = nullptr) const;
   // (rows go to `out`: rowsOut_, or with motion on a copy kept on the processor first)
   void BuildRows(Entry* entry, float* out);
-  void Push(const Entry& e) {
-    entries_.push_back(e);
+  void PushCull(const Entry& e) {
     culls_.push_back({e.centre, e.radius, e.sizeRadius, e.flags});
   }
   struct Item {

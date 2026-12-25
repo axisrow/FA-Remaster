@@ -231,6 +231,7 @@ void StrategicIcons::Define(const std::string& blueprintPath, const std::string&
 
 void StrategicIcons::Begin(const View& view) {
   view_ = view;
+  tanHalfFov_ = std::tan(view_.fovY * 0.5f);
   listed_.clear();
   marks_.clear();
   under_.clear();
@@ -321,9 +322,14 @@ void StrategicIcons::AddUnder(int icon, Vec3 position, float alpha) {
 
 void StrategicIcons::Add(const Kind* kind, Vec3 position, Vec3 color, bool selected, bool blip, bool known) {
   if (kind->icon < 0) return;
+  AddAtZoom(kind, position, color, Measure(position), selected, blip, known);
+}
+
+void StrategicIcons::AddAtZoom(const Kind* kind, Vec3 position, Vec3 color, float zoom, bool selected, bool blip, bool known) {
+  if (kind->icon < 0) return;
   const int icon = blip && !known && kind->iconBlip >= 0 ? kind->iconBlip : selected && kind->iconSelected >= 0 ? kind->iconSelected : kind->icon;
   // how far it has come in ([iconzoom] ComeIn: by the zoom, as the original measures it)
-  float alpha = ComeIn(kind, position);
+  float alpha = ComeInAtZoom(kind, zoom);
   if (blip || always) alpha = 1;  // (a blip is all there is to see of the unit; or the player wants them at every distance)
   if (alpha <= 0) return;
   float x, y;
@@ -344,7 +350,7 @@ void StrategicIcons::Add(const Kind* kind, Vec3 position, Vec3 color, bool selec
 // near and the far plane, linear in the depth between). The blueprint's zoom counts up to 0.89 times the camera's farthest
 // (0x85c15f: its vt+0x50, 0x7a7310), so that on a very small playable ground the symbols come in at all.
 float StrategicIcons::Measure(Vec3 position) const {
-  return Depth(position) * 2 * std::tan(view_.fovY * 0.5f) * static_cast<float>(view_.width) / static_cast<float>(std::max(view_.height, 1));
+  return Depth(position) * 2 * tanHalfFov_ * static_cast<float>(view_.width) / static_cast<float>(std::max(view_.height, 1));
 }
 
 // The view's depth is the projection's w row (Mat4::Perspective: the distance along the view).
@@ -355,8 +361,11 @@ float StrategicIcons::Depth(Vec3 position) const {
 }
 
 float StrategicIcons::ComeIn(const Kind* kind, Vec3 position) const {
+  return ComeInAtZoom(kind, Measure(position));
+}
+
+float StrategicIcons::ComeInAtZoom(const Kind* kind, float zoom) const {
   // nothing below (1 - fadeShare) of its zoom, all of it from the zoom on (fadeShare 0: all or nothing at the zoom)
-  const float zoom = Measure(position);
   const float whole = view_.farthestZoom > 0 ? std::min(kind->fadeIn, 0.89f * view_.farthestZoom) : kind->fadeIn;
   const float from = whole * (1 - fadeShare);
   const float alpha = whole > from ? (zoom - from) / (whole - from) : (zoom >= whole ? 1.0f : 0.0f);

@@ -60,6 +60,10 @@ class Ripples {
   // world units (the model's times its scale). From how it moved since the last step: a moving hull's bow and
   // stern push the water (ships, hover units over it, units wading in the shallows), a hull sinking or coming
   // down into the water makes rings. Things well clear of the water, or under it, are left out.
+  // Also used by World::AddFrame to avoid queuing units guaranteed to do no water work.
+  bool MayTouch(float bottom, float top) const {
+    return on_ && !side_ && haveWater_ && map_ && !(bottom > level_ + 6 || top < level_ - 2);
+  }
   void AddHull(uint32_t id, Vec3 position, const Quat& orientation, Vec3 lo, Vec3 hi, bool ship = false);
   auto UnitState() { return std::tie(hulls_, entries_, splashes_, lastPut_, added_, waves.Hulls()); }  // [unitwork] (all that AddHull changes)
   // A shot of a game's frame (FrameProjectile, each drawn frame): where it is, whether it has hit something this

@@ -77,7 +77,10 @@ void World::AskUnit(const UnitAsk& given) {
   }
   if (ask.wants & UnitAsk::Spray) {
     if (water.surf.Asks(ask.at) && !ask.blueprint->empty()) water.surf.Know(*ask.blueprint);
-    else ask.wants &= static_cast<uint8_t>(~UnitAsk::Spray);
+    else {
+      ask.wants &= static_cast<uint8_t>(~UnitAsk::Spray);
+      if (!ask.wants) return;
+    }
   }
   unitAsks_.push_back(ask);
 }
@@ -123,6 +126,13 @@ void World::RunUnitWork() {
     const uint8_t which = k == 0 ? UnitAsk::Press : k == 1 ? UnitAsk::Dust : kOnWater;
     for (const UnitAsk& ask : unitAsks_) WorkUnit(ask, which);
   };
+  // Water is a single piece. If it is the only one, waking the workers would only add two empty scans.
+  if (lampAsks_.empty() && std::all_of(unitAsks_.begin(), unitAsks_.end(), [](const UnitAsk& ask) {
+        return (ask.wants & kOnWater) == ask.wants;
+      })) {
+    piece(2);
+    return;
+  }
   const int pieces = lampAsks_.empty() ? 3 : 4;
   constexpr size_t kFew = 48;  // (fewer units than it takes to wake the workers for)
   if (unitAsks_.size() + lampAsks_.size() < kFew) {

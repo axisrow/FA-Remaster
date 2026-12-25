@@ -43,6 +43,7 @@
 #include "tracks.h"
 #include "deep_tracks.h"
 #include "sight.h"
+#include "stealth_rows.h"
 #include "sky.h"
 #include "weather.h"
 #include "grass.h"
@@ -174,7 +175,8 @@ class World {
   // calls it for the game's units the player may see; a host that adds units itself calls it beside `meshes.Add`.
   // `color`: its strategic icon's; `building`: a structure (it hides the units behind it); `kind`: its strategic
   // icon (null: none), which the outline gives way to as it comes in with the distance.
-  void MarkOutline(const Model* model, Vec3 position, Vec3 color, bool building, uint32_t id, const StrategicIcons::Kind* kind);
+  void MarkOutline(const Model* model, Vec3 position, Vec3 color, bool building, uint32_t id, const StrategicIcons::Kind* kind,
+                   const float* measuredZoom = nullptr);
   // [whitecaps] Where a unit floating at `position` turned `orientation` is drawn on the lifted waves ([lift] BobAt; world.cpp).
   // [hulls] A ship (its place at the water's level itself, not a hover unit above it) sits a little down in the sea, as deep as
   // a hull of its beam draws (RideWaves' own comment); `rode`: the bob it rode, `sunk`: how far it was sunk (null: not told).
@@ -454,10 +456,9 @@ class World {
   // alone: over our darker hull it adds as much now as over the original's model (1: as before, viewer --scathis-stealth).
   // The veil is ours in both: the original draws nothing for radar stealth itself.
   float scathisVeil = 0.84f;
-  struct StealthField {  // [stealthlook] (a radar stealth field of the player's side, this frame)
-    float x, z, radius;
-  };
+  using StealthField = StealthRows::Field;
   std::vector<StealthField> stealthFields_;
+  StealthRows stealthRows_;
   int cloakedNow_ = 0;  // [stealthlook] cloaked units listed this frame
   // [glitches] The interface's wide lines (`width` over 1.25 pixels: a building's site outline, the guide while it is placed)
   // drawn this many world units nearer the eye, where they show on the screen the same, so that they lie over the ground
@@ -1584,9 +1585,14 @@ class World {
   struct Selection {
     bool known = false;
     float top = 1, scaleX = 1, scaleZ = 1;
+    // Model-space picking data shared by all instances of this kind in the current AddFrame.
+    uint32_t stamp = 0;
+    const Model* model = nullptr;
+    Vec3 centre, lo, hi;
+    float radius = 0;
   };
   std::vector<Selection> selections_;
-  const Selection& SelectionOf(uint32_t blueprint, const std::string& id);
+  const Selection& SelectionOf(uint32_t blueprint, const std::string& id, const Model* model);
   gfx::Device* device_;
   const moho::Vfs* vfs_;
   int screenWidth_ = 1, screenHeight_ = 1;  // the picture's size on the screen (the scene's is the view's)
@@ -1759,6 +1765,14 @@ class World {
     double clock = 0;
   };
   std::unordered_map<uint32_t, std::vector<ShieldHit>> shieldHits_;
+  // PersonalShield returns a stable reference in ModelCache. Reset the index with the other blueprint caches.
+  std::vector<const PersonalShieldLook*> personalLooks_;
+  const PersonalShieldLook& PersonalLook(const Frame& frame, uint32_t blueprint) {
+    if (blueprint >= personalLooks_.size()) personalLooks_.resize(frame.blueprints->size(), nullptr);
+    auto& p = personalLooks_[blueprint];
+    if (!p) p = &models.PersonalShield((*frame.blueprints)[blueprint]);
+    return *p;
+  }
   std::unordered_map<uint32_t, double> warpSince_;  // [warpin] (each unit warping in: the clock when its phase mesh was first seen on it)
   std::vector<Vec4> shellHits_;  // (one unit's for its shell, made anew for each)
   const Model* PropModel(const std::string& blueprint, const std::string& mesh);
