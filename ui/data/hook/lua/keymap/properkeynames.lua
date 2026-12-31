@@ -11,8 +11,8 @@
 -- game's data (FAF 3840, read on 22 December 2026): ui/dialogs/keybindings.lua and keymap/keymapper.lua's
 -- LocalizeKeyName; in this program: palette.lua, report.lua, retest.lua. The stock game's own archives and mods were
 -- not searched.
--- Windows and Linux read what they read now. moho64ui_Platform is the window's word for the platform
--- (ui/app/window_sdl.cpp); the Windows build sets none.
-if rawget(_G, 'moho64ui_Platform') == 'macos' then
+-- Windows and Linux read what they read now. moho64ui_SdlCmdIsCtrl comes from kCmdIsCtrl
+-- (ui/app/window_sdl.cpp), so this changes the display only where Cmd is the game's Ctrl.
+if rawget(_G, 'moho64ui_SdlCmdIsCtrl') then
     properKeyNames['Ctrl'] = "Cmd"
 end
